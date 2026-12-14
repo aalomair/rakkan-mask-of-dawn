@@ -1,0 +1,1763 @@
+class_name Stage
+extends Node3D
+## STAGE 1 — "Shore of the First Dawn"
+## Builds the 3D corridor world, hazards, crates, enemies, fruits, props, camera rail, lighting & game logic.
+
+signal stats_changed
+signal act_banner_requested(act: int)
+signal toast_requested(key: String)
+signal hint_requested(key: String, seconds: float)
+
+const CHASE_SPEED := 5.4
+const BRIDGE_S0 := 204.0
+const BRIDGE_S1 := 228.0
+const GAP_STARTS := [36.0, 72.0, 108.0, 152.0, 264.0, 300.0, 316.0, 348.0, 368.0, 388.0]
+const ACT_PALETTES := {
+	1: {
+		"sky_top": Color("1768b4"), "sky_horizon": Color("ffd58c"), "ground_horizon": Color("ffd58c"), "ground_bottom": Color("0c4266"),
+		"fog": Color("ffd9a0"), "fog_density": 0.0052, "sun_color": Color("ffe4b0"), "sun_energy": 1.12, "ambient": 0.54,
+		"ocean_deep": Color(0.02, 0.28, 0.46), "ocean_shallow": Color(0.05, 0.63, 0.7), "ocean_foam": Color(0.92, 1.0, 0.96),
+	},
+	2: {
+		"sky_top": Color("1c4f95"), "sky_horizon": Color("ffc57a"), "ground_horizon": Color("ffc57a"), "ground_bottom": Color("123a5e"),
+		"fog": Color("f7c487"), "fog_density": 0.0065, "sun_color": Color("ffd49a"), "sun_energy": 1.05, "ambient": 0.5,
+		"ocean_deep": Color(0.03, 0.24, 0.4), "ocean_shallow": Color(0.09, 0.56, 0.62), "ocean_foam": Color(1.0, 0.93, 0.82),
+	},
+	3: {
+		"sky_top": Color("1c174d"), "sky_horizon": Color("ff7a52"), "ground_horizon": Color("ff8a62"), "ground_bottom": Color("1c1638"),
+		"fog": Color("7b4a78"), "fog_density": 0.0088, "sun_color": Color("ffab7c"), "sun_energy": 0.9, "ambient": 0.44,
+		"ocean_deep": Color(0.07, 0.06, 0.24), "ocean_shallow": Color(0.26, 0.16, 0.44), "ocean_foam": Color(1.0, 0.68, 0.5),
+	},
+}
+
+var game: Node = null
+var player: Player = null
+var vfx: Vfx = null
+var world_root: Node3D
+var ground_body: StaticBody3D
+var camera: Camera3D
+var world_env: WorldEnvironment
+var env: Environment
+var sky_mat: ProceduralSkyMaterial
+var sun_light: DirectionalLight3D
+var fill_light: DirectionalLight3D
+var ocean_mat: ShaderMaterial
+
+var crates: Array[Crate] = []
+var enemies: Array[Enemy] = []
+var projectiles: Array = []
+var plank_tiles: Array[Dictionary] = []
+var _sway_crowns: Array[Dictionary] = []
+var _sway_bushes: Array[Dictionary] = []
+var _torch_glows: Array[Dictionary] = []
+
+var box_total := 0
+var box_broken := 0
+var fruits_total := 0
+var _next_life_at := 100
+var lives := 3
+var deaths := 0
+var hits_taken := 0
+var run_time := 0.0
+var finished := false
+var respawning := false
+var time_trial := false
+var _t := 0.0
+var _hints := {}
+var _last_locked_toast := -10.0
+var _new_record := false
+var _final_stats := {}
+
+# checkpoints
+var cp_index := -1
+var respawn_s := 3.0
+var respawn_lat := 0.0
+var respawn_tier := 1
+var cp_positions: Array[Vector2] = []
+
+# switch / portal / chase
+var switched := false
+var portal_energy := 0.0
+var portal_node: Node3D
+var portal_mat: ShaderMaterial
+var portal_glow: MeshInstance3D
+var portal_label: Label3D
+var portal_particles: CPUParticles3D
+var switch_node: Node3D
+var lever_node: Node3D
+var switch_lamp: MeshInstance3D
+var switch_glow: MeshInstance3D
+var switch_label: Label3D
+var _lamp_off_mat: StandardMaterial3D
+var _lamp_on_mat: StandardMaterial3D
+var _switch_glow_off_mat: ShaderMaterial
+var _switch_glow_on_mat: ShaderMaterial
+
+var chase_active := false
+var wall_s := -99.0
+var wall_node: Node3D
+var wall_mat: ShaderMaterial
+var wall_dissolve := 0.0
+var wall_positions: Array = []
+
+# camera state
+var _cam_behind := 6.4
+var _cam_lateral := 0.0
+var _cam_height := 3.25
+var _cam_fov := 58.0
+var _cam_ahead := 5.8
+var _cam_lat_blend := 0.42
+var _cam_look_y := 1.15
+var _cam_pos := Vector3(0, 3.2, 10)
+var _cam_look := Vector3(0, 1.2, -3)
+var _shake_amp := 0.0
+var _sun_halo: MeshInstance3D
+var _sun_core: MeshInstance3D
+
+# fruits
+var _fruits: Array[Dictionary] = []
+var _fruit_mm: MultiMesh
+var _fruit_mmi: MultiMeshInstance3D
+var _tile_meshes := {}
+var _env_cur := {}
+var _env_snap := true
+var _act := 1
+var _end_sent := false
+
+
+# ============================================================================
+# BUILD
+# ============================================================================
+func _ready() -> void:
+	vfx = game.vfx
+	time_trial = bool(SaveData.time_trial)
+	world_root = Node3D.new()
+	world_root.name = "World"
+	add_child(world_root)
+	cp_positions = [Vector2(3.0, 0.0), Vector2(168.5, 0.0), Vector2(268.5, 0.0), Vector2(320.5, 0.0)]
+	_build_environment()
+	_build_ground()
+	_build_planks()
+	_build_landmarks()
+	_build_props()
+	_build_crates()
+	_build_enemies()
+	_build_fruits()
+	_build_player()
+	_build_camera()
+	_act = act_for_s(player.s)
+	_apply_env(0.0, true)
+	Audio.play_music("stage", 0.8)
+	if time_trial:
+		call_deferred("_deferred_intro_hints")
+
+
+func _deferred_intro_hints() -> void:
+	hint_requested.emit("hint_move", 4.8)
+	if time_trial:
+		toast_requested.emit("hint_trial")
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	pass
+
+
+func act_for_s(s_val: float) -> int:
+	if s_val >= Rail.ACT3_START:
+		return 3
+	if s_val >= Rail.ACT2_START:
+		return 2
+	return 1
+
+
+# ------------------------------------------------------------------ environment
+func _build_environment() -> void:
+	env = Environment.new()
+	env.background_mode = Environment.BG_SKY
+	var sky := Sky.new()
+	sky_mat = ProceduralSkyMaterial.new()
+	sky_mat.sky_curve = 0.12
+	sky_mat.ground_curve = 0.08
+	sky_mat.sun_angle_max = 12.0
+	sky_mat.sun_curve = 0.08
+	sky_mat.sky_energy_multiplier = 1.0
+	sky_mat.ground_energy_multiplier = 0.9
+	sky.sky_material = sky_mat
+	env.sky = sky
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_sky_contribution = 1.0
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env.tonemap_exposure = 0.98
+	env.tonemap_white = 1.12
+	env.fog_enabled = true
+	env.fog_light_energy = 0.9
+	env.fog_sun_scatter = 0.25
+	env.fog_sky_affect = 0.32
+	env.fog_aerial_perspective = 0.4
+	env.fog_height = 0.0
+	env.fog_height_density = 0.0
+	world_env = WorldEnvironment.new()
+	world_env.environment = env
+	add_child(world_env)
+
+	sun_light = DirectionalLight3D.new()
+	sun_light.name = "Sun"
+	sun_light.rotation_degrees = Vector3(-50.0, -34.0, 0.0)
+	sun_light.shadow_enabled = bool(SaveData.shadows)
+	sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	sun_light.directional_shadow_max_distance = 58.0
+	sun_light.directional_shadow_split_1 = 0.22
+	sun_light.shadow_bias = 0.045
+	sun_light.shadow_normal_bias = 1.4
+	sun_light.shadow_blur = 1.6
+	sun_light.light_angular_distance = 1.1
+	sun_light.shadow_opacity = 0.82
+	add_child(sun_light)
+
+	fill_light = DirectionalLight3D.new()
+	fill_light.name = "FillLight"
+	fill_light.rotation_degrees = Vector3(-28.0, 140.0, 0.0)
+	fill_light.light_color = Color(0.55, 0.72, 1.0)
+	fill_light.light_energy = 0.32
+	fill_light.shadow_enabled = false
+	add_child(fill_light)
+
+	# Stylised ocean plane
+	var ocean := MeshInstance3D.new()
+	ocean.name = "Ocean"
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(280.0, 640.0)
+	pm.subdivide_width = 44
+	pm.subdivide_depth = 78
+	ocean.mesh = pm
+	ocean_mat = ShaderMaterial.new()
+	ocean_mat.shader = load("res://shaders/ocean.gdshader")
+	ocean.material_override = ocean_mat
+	ocean.position = Vector3(0, -1.25, -195.0)
+	ocean.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	world_root.add_child(ocean)
+
+	_env_cur = ACT_PALETTES[1].duplicate()
+
+
+# ------------------------------------------------------------------ ground / tiles
+func _tile_mesh(style: String) -> Mesh:
+	if _tile_meshes.has(style):
+		return _tile_meshes[style]
+	var tmp := Assets.scene("ground_" + style).instantiate()
+	var m := Assets.first_mesh(tmp)
+	_tile_meshes[style] = m
+	tmp.free()
+	return m
+
+
+func _skipped_ground(s0: float) -> bool:
+	if s0 >= BRIDGE_S0 and s0 < BRIDGE_S1:
+		return true
+	for g in GAP_STARTS:
+		if is_equal_approx(s0, g):
+			return true
+	return false
+
+
+func _ground_exists_at(s_val: float) -> bool:
+	if s_val < 0.0 or s_val >= Rail.STAGE_LENGTH:
+		return false
+	var s0 := floorf(s_val / 4.0) * 4.0
+	return not _skipped_ground(s0)
+
+
+func _build_ground() -> void:
+	ground_body = StaticBody3D.new()
+	ground_body.name = "GroundCollision"
+	ground_body.collision_layer = 1
+	ground_body.collision_mask = 0
+	world_root.add_child(ground_body)
+
+	var beach_xf: Array[Transform3D] = []
+	var ruins_xf: Array[Transform3D] = []
+	var tile_i := 0
+	while tile_i * 4 < int(Rail.STAGE_LENGTH):
+		var s0 := float(tile_i * 4)
+		if not _skipped_ground(s0):
+			var mid := s0 + 2.0
+			var style := "beach" if s0 < Rail.ACT2_START else "ruins"
+			var xf := Transform3D(Rail.basis(mid), Rail.to_world(mid, 0.0, 0.0))
+			if style == "beach":
+				beach_xf.append(xf)
+			else:
+				ruins_xf.append(xf)
+			_add_box_collider(Vector3(7.8, 0.6, 4.0), Rail.to_world(mid, 0.0, -0.3), Rail.basis(mid))
+		tile_i += 1
+	_ground_multimesh("beach", beach_xf, true)
+	_ground_multimesh("ruins", ruins_xf, true)
+
+	# Side banks (visual only): lush strips across a narrow water channel
+	var runs := [
+		[0.0, 36.0, "beach"], [40.0, 72.0, "beach"], [76.0, 108.0, "beach"], [112.0, 128.0, "beach"],
+		[128.0, 152.0, "ruins"], [156.0, 204.0, "ruins"], [228.0, 264.0, "ruins"], [268.0, 284.0, "ruins"],
+		[284.0, 300.0, "ruins"], [304.0, 316.0, "ruins"], [320.0, 348.0, "ruins"], [352.0, 368.0, "ruins"],
+		[372.0, 388.0, "ruins"], [392.0, 420.0, "ruins"],
+	]
+	var bank_beach: Array[Transform3D] = []
+	var bank_ruins: Array[Transform3D] = []
+	for r in runs:
+		var a: float = r[0]
+		var b: float = r[1]
+		var style: String = r[2]
+		var seg_len := 12.0
+		var n := int(floor((b - a) / seg_len))
+		for k in n:
+			var mid := a + k * seg_len + seg_len * 0.5
+			for sidei in [-1.0, 1.0]:
+				var pos := Rail.to_world(mid, sidei * 13.75, -0.38)
+				var bas := Rail.basis(mid).scaled(Vector3(1.85, 1.0, 3.0))
+				var xf := Transform3D(bas, pos)
+				if style == "beach":
+					bank_beach.append(xf)
+				else:
+					bank_ruins.append(xf)
+	_ground_multimesh("beach", bank_beach, false)
+	_ground_multimesh("ruins", bank_ruins, false)
+
+	# Raised side platforms (secret nook + ruin high routes)
+	_add_platform(56.0, 64.0, 5.95, 3.2, 0.65, "beach")
+	_add_platform(136.0, 144.0, -2.2, 2.6, 1.15, "ruins")
+	_add_platform(292.0, 300.0, 2.2, 2.6, 1.15, "ruins")
+
+
+func _add_platform(s0: float, s1: float, lat_c: float, width: float, top_y: float, style: String) -> void:
+	var mesh := _tile_mesh(style)
+	var ss := s0 + 2.0
+	while ss <= s1 - 2.0 + 0.01:
+		var mi := MeshInstance3D.new()
+		mi.mesh = mesh
+		var bas := Rail.basis(ss).scaled(Vector3(width / 7.8, 1.0, 1.0))
+		mi.transform = Transform3D(bas, Rail.to_world(ss, lat_c, top_y))
+		world_root.add_child(mi)
+		ss += 4.0
+	var cs := CollisionShape3D.new()
+	var bs := BoxShape3D.new()
+	bs.size = Vector3(width, 0.6, s1 - s0)
+	cs.shape = bs
+	var mid := (s0 + s1) * 0.5
+	cs.transform = Transform3D(Rail.basis(mid), Rail.to_world(mid, lat_c, top_y - 0.3))
+	ground_body.add_child(cs)
+
+
+func _add_box_collider(size: Vector3, pos: Vector3, bas: Basis) -> void:
+	var cs := CollisionShape3D.new()
+	var bs := BoxShape3D.new()
+	bs.size = size
+	cs.shape = bs
+	cs.transform = Transform3D(bas, pos)
+	ground_body.add_child(cs)
+
+
+func _ground_multimesh(style: String, xforms: Array, shadows: bool) -> void:
+	if xforms.is_empty():
+		return
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = _tile_mesh(style)
+	mm.instance_count = xforms.size()
+	for i in xforms.size():
+		mm.set_instance_transform(i, xforms[i])
+	var mmi := MultiMeshInstance3D.new()
+	mmi.multimesh = mm
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if shadows else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mmi.name = "Tiles_%s_%s" % [style, "main" if shadows else "banks"]
+	world_root.add_child(mmi)
+
+
+# ------------------------------------------------------------------ collapsing bridge
+func _build_planks() -> void:
+	var s0 := BRIDGE_S0
+	while s0 < BRIDGE_S1:
+		var mid := s0 + 2.0
+		var visual := Assets.spawn("plank_tile", Rail.to_world(mid, 0.0, 0.0), Rail.yaw(mid), 1.0, world_root)
+		var body := StaticBody3D.new()
+		body.collision_layer = 1
+		body.collision_mask = 0
+		body.transform = Transform3D(Rail.basis(mid), Rail.to_world(mid, 0.0, 0.0))
+		var cs := CollisionShape3D.new()
+		var bs := BoxShape3D.new()
+		bs.size = Vector3(7.8, 0.22, 4.0)
+		cs.shape = bs
+		cs.position = Vector3(0, -0.11, 0)
+		body.add_child(cs)
+		world_root.add_child(body)
+		var base_pos := Rail.to_world(mid, 0.0, 0.0)
+		plank_tiles.append({"s0": s0, "s1": s0 + 4.0, "mid": mid, "visual": visual, "body": body, "cs": cs, "state": "idle", "timer": 0.0, "base": base_pos, "vy": 0.0})
+		s0 += 4.0
+
+
+func _reset_planks() -> void:
+	for p in plank_tiles:
+		p["state"] = "idle"
+		p["timer"] = 0.0
+		p["vy"] = 0.0
+		var vis: Node3D = p["visual"]
+		vis.visible = true
+		vis.position = p["base"]
+		var body: StaticBody3D = p["body"]
+		body.collision_layer = 1
+		(body.get_child(0) as CollisionShape3D).set_deferred("disabled", false)
+
+
+func _update_planks(delta: float) -> void:
+	for p in plank_tiles:
+		var vis: Node3D = p["visual"]
+		match str(p["state"]):
+			"idle":
+				if not player.dead and player.s >= float(p["s0"]) - 0.15 and player.s <= float(p["s1"]) + 0.25 and absf(player.global_position.y - Player.FEET_OFFSET) < 0.32:
+					p["state"] = "shaking"
+					p["timer"] = 0.0
+					Audio.play_sfx("collapse", 1.0 + randf_range(-0.15, 0.2), -7.0, 0.05)
+			"shaking":
+				p["timer"] += delta
+				var tt: float = p["timer"]
+				var bp: Vector3 = p["base"]
+				vis.position = bp + Vector3(sin(tt * 64.0) * 0.035, 0.0, cos(tt * 51.0) * 0.022)
+				if tt >= 0.5:
+					p["state"] = "falling"
+					p["vy"] = 0.0
+					p["timer"] = 0.0
+					var body: StaticBody3D = p["body"]
+					body.collision_layer = 0
+					(body.get_child(0) as CollisionShape3D).set_deferred("disabled", true)
+					stage_sfx_collapse(p["mid"])
+			"falling":
+				p["timer"] += delta
+				var vy: float = p["vy"] + 16.0 * delta
+				p["vy"] = vy
+				vis.position.y -= vy * delta
+				vis.rotation.z += delta * 0.35
+				if p["timer"] > 1.6:
+					vis.visible = false
+					p["state"] = "gone"
+
+
+func stage_sfx_collapse(mid: float) -> void:
+	# Splash below when a plank hits the water.
+	vfx.splash(Rail.to_world(mid, 0.0, -1.05))
+
+
+# ------------------------------------------------------------------ landmarks: portal, switch, wall
+func _build_landmarks() -> void:
+	# --- Warp Portal
+	var p_pos := Rail.to_world(Rail.PORTAL_S, 0.0, 0.0)
+	portal_node = Assets.spawn("warp_portal", p_pos, Rail.yaw(Rail.PORTAL_S), 1.0, world_root)
+	var disc := MeshInstance3D.new()
+	var dq := QuadMesh.new()
+	dq.size = Vector2(2.82, 2.82)
+	disc.mesh = dq
+	portal_mat = ShaderMaterial.new()
+	portal_mat.shader = load("res://shaders/portal.gdshader")
+	portal_mat.set_shader_parameter("color_a", Color(0.2, 0.22, 0.6))
+	portal_mat.set_shader_parameter("color_b", Color(0.45, 0.22, 0.66))
+	portal_mat.set_shader_parameter("color_c", Color(0.62, 0.58, 0.95))
+	portal_mat.set_shader_parameter("energy", 0.12)
+	portal_mat.set_shader_parameter("spin_speed", 0.55)
+	disc.material_override = portal_mat
+	disc.position = Vector3(0, 2.16, 0.02)
+	disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	portal_node.add_child(disc)
+
+	portal_glow = MeshInstance3D.new()
+	var gq := QuadMesh.new()
+	gq.size = Vector2(5.4, 5.4)
+	portal_glow.mesh = gq
+	var pgm := Assets.make_glow_texture(Color(0.35, 0.95, 0.85, 0.8), 0.0, 2.0)
+	portal_glow.material_override = pgm
+	portal_glow.position = Vector3(0, 2.16, 0.45)
+	portal_glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	portal_glow.visible = false
+	portal_node.add_child(portal_glow)
+
+	portal_label = Label3D.new()
+	portal_label.font = UIKit.body_font(900)
+	portal_label.font_size = 76
+	portal_label.pixel_size = 0.0068
+	portal_label.modulate = Color("ffd27a")
+	portal_label.outline_size = 26
+	portal_label.outline_modulate = Color("1a0b20")
+	portal_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	portal_label.position = Vector3(0, 5.05, 0)
+	portal_label.text = Loc.t("portal_sealed")
+	portal_label.double_sided = true
+	portal_node.add_child(portal_label)
+
+	portal_particles = CPUParticles3D.new()
+	portal_particles.amount = 26
+	portal_particles.lifetime = 1.7
+	portal_particles.preprocess = 0.2
+	portal_particles.randomness = 0.8
+	portal_particles.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	portal_particles.emission_sphere_radius = 1.25
+	portal_particles.direction = Vector3.UP
+	portal_particles.spread = 180.0
+	portal_particles.initial_velocity_min = 0.3
+	portal_particles.initial_velocity_max = 1.4
+	portal_particles.gravity = Vector3(0, 0.7, 0)
+	portal_particles.angular_velocity_min = -180.0
+	portal_particles.angular_velocity_max = 180.0
+	portal_particles.scale_amount_min = 0.45
+	portal_particles.scale_amount_max = 1.1
+	portal_particles.color = Color(0.55, 0.97, 0.92, 0.9)
+	var pq := QuadMesh.new()
+	pq.size = Vector2(0.24, 0.24)
+	portal_particles.mesh = pq
+	portal_particles.material_override = _make_particle_add_mat()
+	portal_particles.position = Vector3(0, 2.16, 0.25)
+	portal_particles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	portal_particles.emitting = false
+	portal_node.add_child(portal_particles)
+
+	# --- Nitro Switch
+	switch_node = Assets.spawn("nitro_switch", Rail.to_world(Rail.SWITCH_S, 2.25, 0.0), Rail.yaw(Rail.SWITCH_S), 1.0, world_root)
+	lever_node = Assets.find_node(switch_node, "Lever") as Node3D
+	switch_lamp = Assets.find_node(switch_node, "Lamp") as MeshInstance3D
+	_lamp_off_mat = _emissive_mat(Color("ff4a33"), Color("ff2a1a"), 3.0)
+	_lamp_on_mat = _emissive_mat(Color("86ff9a"), Color("3dff6e"), 3.2)
+	if switch_lamp:
+		switch_lamp.material_override = _lamp_off_mat
+	switch_glow = MeshInstance3D.new()
+	var sgq := QuadMesh.new()
+	sgq.size = Vector2(2.4, 2.4)
+	switch_glow.mesh = sgq
+	_switch_glow_off_mat = Assets.make_glow_texture(Color(1.0, 0.32, 0.22, 0.6), 0.42, 2.0)
+	_switch_glow_on_mat = Assets.make_glow_texture(Color(0.4, 1.0, 0.55, 0.85), 0.62, 2.0)
+	switch_glow.material_override = _switch_glow_off_mat
+	switch_glow.position = Vector3(0, 1.45, 0)
+	switch_glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	switch_node.add_child(switch_glow)
+	switch_label = Label3D.new()
+	switch_label.font = UIKit.body_font(900)
+	switch_label.font_size = 64
+	switch_label.pixel_size = 0.0062
+	switch_label.modulate = Color("ffd27a")
+	switch_label.outline_size = 24
+	switch_label.outline_modulate = Color("1a0b20")
+	switch_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	switch_label.position = Vector3(0, 2.75, 0)
+	switch_label.text = Loc.t("switch_tag")
+	switch_label.double_sided = true
+	switch_node.add_child(switch_label)
+
+	# --- The Gloom Wall (chase hazard)
+	wall_node = Node3D.new()
+	wall_node.visible = false
+	world_root.add_child(wall_node)
+	wall_mat = ShaderMaterial.new()
+	wall_mat.shader = load("res://shaders/gloom_wall.gdshader")
+	wall_mat.set_shader_parameter("dissolve", 0.0)
+	var wsm := SphereMesh.new()
+	wsm.radius = 1.0
+	wsm.height = 2.0
+	wsm.radial_segments = 28
+	wsm.rings = 14
+	for i in 3:
+		var mi := MeshInstance3D.new()
+		mi.mesh = wsm
+		mi.material_override = wall_mat
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		if i == 0:
+			mi.position = Vector3(0, 2.45, 0)
+			mi.scale = Vector3(7.8, 5.6, 4.7)
+		elif i == 1:
+			mi.position = Vector3(3.2, 4.6, 1.6)
+			mi.scale = Vector3(4.2, 3.4, 3.6)
+		else:
+			mi.position = Vector3(-3.6, 3.4, 2.0)
+			mi.scale = Vector3(3.6, 3.0, 3.2)
+		wall_node.add_child(mi)
+	var wglow := MeshInstance3D.new()
+	var wgq := QuadMesh.new()
+	wgq.size = Vector2(16.0, 13.0)
+	wglow.mesh = wgq
+	wglow.material_override = Assets.make_glow_texture(Color(0.6, 0.25, 1.0, 0.45), 0.55, 2.4)
+	wglow.position = Vector3(0, 3.0, 2.2)
+	wglow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	wall_node.add_child(wglow)
+	var wp := CPUParticles3D.new()
+	wp.amount = 40
+	wp.lifetime = 1.15
+	wp.preprocess = 0.6
+	wp.randomness = 0.7
+	wp.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	wp.emission_box_extents = Vector3(5.5, 3.0, 2.5)
+	wp.direction = Vector3(0, 0.25, 1.0)
+	wp.spread = 32.0
+	wp.initial_velocity_min = 2.5
+	wp.initial_velocity_max = 6.0
+	wp.gravity = Vector3(0, 0.6, 0)
+	wp.scale_amount_min = 0.35
+	wp.scale_amount_max = 1.0
+	wp.color = Color(0.72, 0.4, 1.0, 0.85)
+	wp.hue_variation_min = -0.08
+	wp.hue_variation_max = 0.12
+	var wpq := QuadMesh.new()
+	wpq.size = Vector2(0.28, 0.28)
+	wp.mesh = wpq
+	wp.material_override = _make_particle_add_mat()
+	wp.position = Vector3(0, 2.8, 0.5)
+	wp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	wall_node.add_child(wp)
+
+
+func _make_particle_add_mat() -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	m.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	m.billboard_keep_scale = true
+	m.vertex_color_use_as_albedo = true
+	m.albedo_color = Color.WHITE
+	m.albedo_texture = Assets.soft_tex()
+	return m
+
+
+func _emissive_mat(albedo: Color, emission: Color, energy: float) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = albedo
+	m.emission_enabled = true
+	m.emission = emission
+	m.emission_energy_multiplier = energy
+	m.roughness = 0.25
+	return m
+
+
+# ------------------------------------------------------------------ props
+func _spawn_prop(asset: String, s_val: float, lat: float, y: float, scale_f: float = 1.0, rot_deg: float = 0.0) -> Node3D:
+	var n := Assets.spawn(asset, Rail.to_world(s_val, lat, y), Rail.yaw(s_val) + deg_to_rad(rot_deg), scale_f, world_root)
+	return n
+
+
+func _add_palm(s_val: float, lat: float, y: float, scale_f: float = 1.0, rot_deg: float = 0.0) -> void:
+	var palm := Assets.spawn("palm", Rail.to_world(s_val, lat, y), Rail.yaw(s_val) + deg_to_rad(rot_deg), scale_f, world_root)
+	if palm == null:
+		return
+	var crown := Assets.find_node(palm, "Crown") as Node3D
+	if crown:
+		_sway_crowns.append({"node": crown, "phase": randf_range(0.0, TAU), "speed": randf_range(0.85, 1.2), "base_y": crown.position.y})
+
+
+func _add_bush(s_val: float, lat: float, y: float, scale_f: float = 1.0) -> void:
+	var b := Assets.spawn("bush", Rail.to_world(s_val, lat, y), Rail.yaw(s_val) + randf_range(0.0, TAU), scale_f, world_root)
+	if b:
+		_sway_bushes.append({"node": b, "phase": randf_range(0.0, TAU), "speed": randf_range(1.2, 1.9)})
+
+
+func _add_rock(asset: String, s_val: float, lat: float, y: float, scale_f: float = 1.0, rot_deg: float = 0.0) -> void:
+	_spawn_prop(asset, s_val, lat, y, scale_f, rot_deg)
+
+
+func _add_torch(s_val: float, lat: float, y: float = 0.0, scale_f: float = 1.0) -> void:
+	var t := Assets.spawn("torch", Rail.to_world(s_val, lat, y), Rail.yaw(s_val), scale_f, world_root)
+	if t == null:
+		return
+	_add_flame(t, Vector3(0, 1.95 * scale_f, 0))
+
+
+func _add_flame(parent: Node3D, local_pos: Vector3) -> void:
+	var p := CPUParticles3D.new()
+	p.amount = 12
+	p.lifetime = 0.55
+	p.preprocess = 0.45
+	p.randomness = 0.5
+	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	p.emission_sphere_radius = 0.11
+	p.direction = Vector3.UP
+	p.spread = 16.0
+	p.initial_velocity_min = 0.7
+	p.initial_velocity_max = 1.8
+	p.gravity = Vector3(0, 1.1, 0)
+	p.scale_amount_min = 0.5
+	p.scale_amount_max = 1.15
+	p.color = Color(1.0, 0.6, 0.22, 0.9)
+	p.hue_variation_min = -0.04
+	p.hue_variation_max = 0.04
+	var q := QuadMesh.new()
+	q.size = Vector2(0.3, 0.3)
+	p.mesh = q
+	p.material_override = _make_particle_add_mat()
+	p.position = local_pos
+	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(p)
+	var halo := MeshInstance3D.new()
+	var hq := QuadMesh.new()
+	hq.size = Vector2(1.8, 1.8)
+	halo.mesh = hq
+	halo.material_override = Assets.make_glow_texture(Color(1.0, 0.58, 0.22, 0.65), 0.42, 2.1)
+	halo.position = local_pos + Vector3(0, 0.12, 0)
+	halo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(halo)
+	_torch_glows.append({"node": halo, "phase": randf_range(0.0, TAU)})
+
+
+func _build_props() -> void:
+	# --- landmarks: arches, totems, portal framed by totems
+	for a in [134.0, 188.0, 236.0, 286.0, 334.0, 380.0]:
+		_spawn_prop("arch_ruin", a, 0.0, 0.0, 1.0, 0.0)
+	for t in [[2.0, 9.6, -0.38, 1.15], [230.0, 8.8, -0.38, 1.25], [230.0, -8.8, -0.38, 1.25], [310.0, 8.8, -0.38, 1.2], [328.0, -8.8, -0.38, 1.2], [407.5, 8.2, -0.38, 1.3], [407.5, -8.2, -0.38, 1.3]]:
+		_spawn_prop("totem", t[0], t[1], t[2], t[3], 0.0)
+
+	# --- palms
+	var palms := [
+		# Act 1
+		[5.0, 9.0, -0.38, 1.05], [12.0, 12.0, -0.38, 1.2], [21.0, 8.5, -0.38, 0.95], [28.0, 11.5, -0.38, 1.1],
+		[45.0, 9.0, -0.38, 1.05], [52.0, 13.0, -0.38, 1.25], [64.0, 13.5, -0.38, 1.1], [69.0, 9.2, -0.38, 0.95],
+		[80.0, 8.4, -0.38, 1.05], [88.0, 12.0, -0.38, 1.25], [98.0, 9.0, -0.38, 1.1], [105.0, 14.0, -0.38, 1.2],
+		[118.0, 9.5, -0.38, 1.0], [124.0, 13.0, -0.38, 1.15],
+		[8.0, -10.5, -0.38, 1.15], [16.0, -8.6, -0.38, 0.95], [25.0, -13.0, -0.38, 1.2], [33.0, -9.0, -0.38, 1.0],
+		[43.0, -12.5, -0.38, 1.2], [50.0, -8.6, -0.38, 0.95], [66.0, -13.5, -0.38, 1.2], [71.0, -9.0, -0.38, 1.0],
+		[83.0, -12.0, -0.38, 1.15], [90.0, -8.4, -0.38, 1.0], [100.0, -12.5, -0.38, 1.2], [107.0, -9.2, -0.38, 1.0],
+		[116.0, -12.0, -0.38, 1.1], [122.0, -8.8, -0.38, 0.95],
+		# secret nook hiding palms
+		[54.6, 3.35, 0.0, 1.02], [63.4, 7.0, 0.65, 1.0], [60.5, 8.6, -0.38, 1.12],
+		# Act 2
+		[131.0, 9.2, -0.38, 1.05], [138.0, 12.8, -0.38, 1.15], [147.0, 8.6, -0.38, 0.95], [158.0, 12.2, -0.38, 1.1],
+		[165.0, 8.8, -0.38, 1.0], [173.0, 13.0, -0.38, 1.15], [185.0, 9.5, -0.38, 1.0], [192.0, 13.6, -0.38, 1.2],
+		[210.0, 9.0, -0.38, 1.0], [222.0, 13.2, -0.38, 1.15], [234.0, 8.8, -0.38, 1.0], [242.0, 12.8, -0.38, 1.1],
+		[252.0, 9.0, -0.38, 1.0], [260.0, 13.0, -0.38, 1.15], [271.0, 9.4, -0.38, 1.0], [279.0, 12.8, -0.38, 1.1],
+		[134.0, -9.0, -0.38, 1.0], [143.0, -12.6, -0.38, 1.15], [160.0, -8.8, -0.38, 1.0], [169.0, -12.8, -0.38, 1.15],
+		[180.0, -9.5, -0.38, 1.0], [189.0, -13.0, -0.38, 1.1], [214.0, -9.0, -0.38, 1.0], [226.0, -12.8, -0.38, 1.12],
+		[237.0, -8.8, -0.38, 1.0], [246.0, -13.0, -0.38, 1.15], [256.0, -9.2, -0.38, 1.0], [262.0, -12.5, -0.38, 1.1],
+		[275.0, -9.0, -0.38, 1.0],
+		# Act 3
+		[287.0, 9.0, -0.38, 1.05], [297.0, 12.8, -0.38, 1.1], [307.0, 9.2, -0.38, 1.0], [314.0, 12.4, -0.38, 1.15],
+		[322.0, 9.0, -0.38, 1.0], [330.0, 12.6, -0.38, 1.1], [340.0, 9.3, -0.38, 1.0], [346.0, 12.8, -0.38, 1.1],
+		[356.0, 9.2, -0.38, 1.0], [365.0, 12.6, -0.38, 1.1], [375.0, 9.0, -0.38, 1.0], [386.0, 12.4, -0.38, 1.1],
+		[396.0, 9.4, -0.38, 1.0], [408.0, 12.8, -0.38, 1.15], [416.0, 9.2, -0.38, 1.05],
+		[290.0, -9.0, -0.38, 1.0], [297.0, -12.5, -0.38, 1.1], [309.0, -9.2, -0.38, 1.0], [313.0, -12.0, -0.38, 1.05],
+		[323.0, -9.0, -0.38, 1.0], [335.0, -12.6, -0.38, 1.1], [343.0, -9.2, -0.38, 1.0], [356.0, -12.8, -0.38, 1.1],
+		[364.0, -9.2, -0.38, 1.0], [376.0, -12.5, -0.38, 1.1], [384.0, -9.0, -0.38, 1.0], [396.0, -12.8, -0.38, 1.1],
+		[406.0, -9.2, -0.38, 1.0], [415.0, -12.4, -0.38, 1.1],
+	]
+	for p in palms:
+		_add_palm(p[0], p[1], p[2], p[3], randf_range(0.0, 360.0))
+
+	# --- bushes (banks + a few corridor corners)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 20261214
+	for s_val in [3.0, 11.0, 19.0, 27.0, 44.0, 55.0, 70.0, 84.0, 96.0, 104.0, 119.0, 130.0, 140.0, 150.0, 164.0, 176.0, 190.0, 200.0, 231.0, 240.0, 250.0, 261.0, 272.0, 279.0, 289.0, 303.0, 312.0, 325.0, 338.0, 350.0, 362.0, 374.0, 384.0, 398.0, 412.0]:
+		if not _ground_exists_at(s_val):
+			continue
+		for sidei in [-1.0, 1.0]:
+			_add_bush(s_val + rng.randf_range(-2.2, 2.2), sidei * rng.randf_range(7.0, 8.4), -0.38, rng.randf_range(0.85, 1.3))
+	for c in [[6.0, 3.45, 0.0], [31.0, -3.4, 0.0], [67.0, -3.45, 0.0], [78.0, 3.4, 0.0], [100.0, -3.45, 0.0], [126.0, 3.4, 0.0], [156.5, 3.4, 0.0], [174.5, -3.4, 0.0], [229.0, -3.4, 0.0], [267.0, 3.4, 0.0], [285.0, 3.4, 0.0], [305.0, 3.4, 0.0], [321.0, -3.35, 0.0], [336.0, 3.4, 0.0], [354.0, -3.4, 0.0], [393.5, 3.45, 0.0]]:
+		if _ground_exists_at(c[0]):
+			_add_bush(c[0], c[1], c[2], 0.72)
+
+	# --- rocks on banks
+	for k in 24:
+		var s_val := 4.0 + k * 17.3 + rng.randf_range(-3.0, 3.0)
+		if not _ground_exists_at(s_val):
+			continue
+		for sidei in [-1.0, 1.0]:
+			if rng.randf() < 0.25:
+				continue
+			var asset: String = ["rock_a", "rock_b", "rock_c"][rng.randi() % 3]
+			_add_rock(asset, s_val + rng.randf_range(-2.0, 2.0), sidei * rng.randf_range(8.2, 15.5), -0.38, rng.randf_range(0.8, 2.2), rng.randf_range(0.0, 360.0))
+	# distant sea stacks for depth & fog layering
+	for k in 12:
+		var s_val := 20.0 + k * 35.0
+		var sidei := 1.0 if k % 2 == 0 else -1.0
+		_add_rock(["rock_c", "rock_a"][k % 2], s_val, sidei * (30.0 + 6.0 * (k % 3)), -1.8, 4.2 + 1.4 * (k % 3), rng.randf_range(0.0, 360.0))
+
+	# --- ruin pillars
+	var pillars := [
+		[130.0, 8.8, 1.1], [134.5, 12.5, 1.3], [142.5, 8.4, 1.0], [158.0, 9.0, 1.1], [163.0, 13.0, 1.25], [174.0, 8.8, 1.0], [183.0, 12.6, 1.15], [190.0, 8.6, 1.0],
+		[210.0, 9.0, 1.0], [219.0, 12.4, 1.2], [231.0, 9.0, 1.05], [246.0, 12.8, 1.2], [258.0, 8.6, 1.0], [270.0, 9.0, 1.05], [278.0, 12.4, 1.1],
+		[136.0, -9.0, 1.05], [148.0, -12.3, 1.15], [166.0, -8.8, 1.0], [176.0, -12.5, 1.15], [186.0, -8.8, 1.0], [198.0, -12.2, 1.1], [212.0, -9.0, 1.0],
+		[221.0, -12.8, 1.15], [240.0, -8.8, 1.0], [252.0, -12.6, 1.15], [261.0, -8.8, 1.0], [275.0, -12.4, 1.1],
+		[288.5, -8.8, 1.05], [296.0, -12.2, 1.15], [306.0, 9.0, 1.0], [313.5, -12.4, 1.1], [322.0, -8.8, 1.0], [330.0, -12.4, 1.1], [338.0, 9.0, 1.0],
+		[344.0, 12.4, 1.1], [356.0, -12.4, 1.1], [362.0, 9.0, 1.0], [374.0, 12.4, 1.1], [384.0, -9.0, 1.0], [394.0, -12.4, 1.1], [399.0, 8.8, 1.05], [410.0, 12.4, 1.1],
+	]
+	for p in pillars:
+		_spawn_prop("pillar", p[0], p[1], -0.38, p[2], 0.0)
+
+	# --- torches & barrels
+	for t in [[6.5, -3.5, 0.0], [30.0, 3.5, 0.0], [64.5, 3.45, 0.0], [90.0, -3.5, 0.0], [121.0, 3.45, 0.0], [143.8, -3.5, 0.0], [170.0, 3.5, 0.0], [200.0, -3.5, 0.0], [232.0, 3.45, 0.0], [260.0, -3.5, 0.0], [287.2, -3.5, 0.0], [322.0, 3.5, 0.0], [340.0, -3.5, 0.0], [353.0, 3.5, 0.0], [394.5, -3.5, 0.0], [418.0, 3.3, 0.0], [418.0, -3.3, 0.0]]:
+		_add_torch(t[0], t[1], t[2], 1.0)
+	for b in [[22.0, 3.55, 0.0], [69.0, -3.55, 0.0], [141.0, 3.5, 0.0], [231.0, -3.5, 0.0], [270.5, 3.5, 0.0], [306.0, -3.5, 0.0], [338.0, -3.5, 0.0], [366.0, -3.4, 0.0], [393.5, 3.5, 0.0]]:
+		if _ground_exists_at(b[0]):
+			_spawn_prop("barrel", b[0], b[1], b[2], 1.0, 0.0)
+
+
+# ------------------------------------------------------------------ crates
+func _add_crate(kind_str: String, s_val: float, lat: float, extra: Dictionary = {}) -> void:
+	var kind: int = Crate.Kind.STANDARD
+	match kind_str:
+		"std": kind = Crate.Kind.STANDARD
+		"multi": kind = Crate.Kind.MULTIBOUNCE
+		"mystery": kind = Crate.Kind.MYSTERY
+		"checkpoint": kind = Crate.Kind.CHECKPOINT
+		"tnt": kind = Crate.Kind.TNT
+		"nitro": kind = Crate.Kind.NITRO
+		"iron": kind = Crate.Kind.IRON
+	var c := Crate.new()
+	world_root.add_child(c)
+	c.setup(self, kind, s_val, lat, extra)
+	crates.append(c)
+	if c.is_breakable():
+		box_total += 1
+
+
+func _build_crates() -> void:
+	var Y := {"y": 0.65}
+	var YR := {"y": 1.15}
+	var G := {"golden": true}
+	var data := [
+		# ---------------- ACT I
+		["std", 9.0, 0.0, {}], ["std", 13.0, 1.7, {}], ["multi", 17.0, -1.5, {}],
+		["std", 48.0, -1.7, {}], ["std", 48.0, 0.0, {}], ["std", 48.0, 1.7, {}],
+		["mystery", 58.0, 2.4, {}],
+		["std", 57.0, 5.2, Y], ["std", 59.6, 6.6, Y], ["mystery", 62.0, 5.4, Y],
+		["std", 83.0, -2.2, {}], ["std", 93.0, 2.2, {}], ["multi", 102.0, 0.0, {}],
+		["std", 121.0, -2.2, {}], ["mystery", 123.5, 2.2, {}],
+		# ---------------- ACT II
+		["std", 132.0, -2.0, {}], ["std", 133.5, 0.0, {}], ["std", 135.0, 2.0, {}],
+		["std", 140.0, -2.2, YR], ["mystery", 142.0, -2.6, YR],
+		["iron", 160.0, -3.0, {}], ["iron", 160.0, 3.0, {}], ["tnt", 162.0, 0.0, {}], ["std", 164.0, -1.5, {}], ["std", 164.0, 1.5, {}],
+		["std", 168.0, 2.4, {}], ["checkpoint", 172.0, 0.0, {}],
+		["std", 214.0, 0.0, {}],
+		["mystery", 232.0, 2.6, {}], ["std", 236.0, -2.6, {}], ["std", 246.0, 2.6, {}],
+		["nitro", 256.0, -2.4, {}], ["nitro", 256.0, 2.4, {}], ["std", 258.0, 0.0, {}],
+		["std", 270.0, -2.2, {}], ["checkpoint", 272.0, 0.0, {}], ["multi", 274.5, 2.2, {}], ["tnt", 278.5, 0.0, {}],
+		# ---------------- ACT III
+		["mystery", 288.0, 0.0, G], ["std", 292.0, -2.2, {}], ["std", 294.0, -2.2, {}], ["std", 296.0, 2.2, YR],
+		["std", 308.0, -2.2, {}], ["tnt", 312.0, 0.0, {}], ["checkpoint", 324.0, 0.0, {}], ["std", 328.0, -2.0, {}],
+		["nitro", 342.0, -2.5, {}], ["nitro", 342.0, 2.5, {}], ["std", 344.0, 0.0, {}],
+		["std", 358.0, 2.4, {}], ["mystery", 360.0, -2.4, {}], ["std", 378.0, -2.2, {}], ["std", 380.0, 2.2, {}],
+		["std", 394.0, 0.0, {}], ["nitro", 397.0, -2.4, {}], ["nitro", 397.0, 0.0, {}], ["nitro", 397.0, 2.4, {}],
+		["std", 405.4, -1.6, {}],
+	]
+	for d in data:
+		_add_crate(d[0], d[1], d[2], d[3])
+
+
+# ------------------------------------------------------------------ enemies
+func _build_enemies() -> void:
+	var data := [
+		["scuttle", 86.0, 0.0, {"amp": 2.2, "phase": 0.0}],
+		["scuttle", 95.0, -1.6, {"amp": 1.2, "phase": 2.0}],
+		["spike", 118.5, 0.0, {}],
+		["hound", 146.0, 1.5, {}],
+		["scuttle", 166.0, -2.2, {"amp": 1.0, "phase": 1.0}],
+		["spike", 238.0, -1.7, {}],
+		["scuttle", 243.0, 0.0, {"amp": 2.1, "phase": 0.6}],
+		["spike", 248.0, 1.7, {}],
+		["hound", 252.0, 0.0, {}],
+		["hound", 284.8, -1.8, {}],
+		["scuttle", 307.5, 0.2, {"amp": 1.6, "phase": 0.4}],
+		["spike", 329.0, 2.2, {}],
+		["hound", 356.0, -1.5, {}],
+		["scuttle", 376.0, 1.2, {"amp": 1.4, "phase": 1.3}],
+		["hound", 401.5, -1.6, {}],
+	]
+	for d in data:
+		var e := Enemy.new()
+		world_root.add_child(e)
+		e.setup(self, d[0], d[1], d[2], d[3])
+		enemies.append(e)
+
+
+# ------------------------------------------------------------------ fruits
+func _add_fruit(s_val: float, lat: float, y: float = 0.95) -> void:
+	_fruits.append({"s": s_val, "lat": lat, "y": y, "taken": false, "phase": randf_range(0.0, TAU)})
+
+
+func _fruit_line(s0: float, s1: float, lat: float, count: int, y: float = 0.95) -> void:
+	if count <= 0:
+		return
+	for i in count:
+		var u := 0.5 if count == 1 else float(i) / float(count - 1)
+		_add_fruit(lerpf(s0, s1, u), lat, y)
+
+
+func _fruit_arc(s_c: float, lat: float, span: float, height: float, count: int, y_base: float = 0.95) -> void:
+	if count <= 0:
+		return
+	for i in count:
+		var u := 0.5 if count == 1 else float(i) / float(count - 1)
+		var sv := s_c - span * 0.5 + span * u
+		var yv := y_base + height * (1.0 - pow(2.0 * u - 1.0, 2.0))
+		_add_fruit(sv, lat, yv)
+
+
+func _build_fruits() -> void:
+	# --- Act I
+	_fruit_line(5.0, 19.0, 2.5, 5)
+	_fruit_line(7.0, 21.0, -2.5, 5)
+	_fruit_arc(17.0, -1.5, 4.0, 1.7, 5)
+	_fruit_arc(38.0, 0.0, 5.4, 1.8, 6)
+	_fruit_line(42.0, 70.0, 2.6, 8)
+	_fruit_line(44.0, 70.0, -2.6, 8)
+	_fruit_arc(48.0, 0.0, 5.2, 1.5, 6)
+	_fruit_line(56.5, 62.5, 6.1, 5, 1.6)
+	_fruit_arc(74.0, 0.0, 5.4, 1.8, 6)
+	_fruit_line(77.0, 106.0, -2.5, 7)
+	_fruit_line(80.0, 100.0, 2.5, 6)
+	_fruit_arc(102.0, 0.0, 4.4, 1.7, 5)
+	_fruit_arc(110.0, 0.0, 5.4, 1.8, 6)
+	_fruit_line(113.0, 125.0, 2.5, 4)
+	_fruit_line(114.0, 124.0, -2.5, 4)
+	# --- Act II
+	_fruit_line(129.0, 150.0, 2.5, 6)
+	_fruit_line(146.0, 150.0, -2.5, 2)
+	_fruit_line(137.0, 143.0, -2.2, 3, 2.08)
+	_fruit_arc(154.0, 0.0, 5.4, 1.8, 6)
+	_fruit_line(157.0, 176.0, 2.6, 5)
+	_fruit_line(157.0, 159.0, -2.6, 2)
+	_fruit_arc(162.0, 0.0, 4.6, 2.1, 6)
+	_fruit_line(166.0, 180.0, -2.6, 4)
+	_fruit_line(205.0, 227.0, -1.9, 6, 1.05)
+	_fruit_line(207.0, 227.0, 1.9, 6, 1.05)
+	_fruit_arc(214.0, 0.0, 4.0, 1.8, 5, 1.05)
+	_fruit_line(229.0, 250.0, 2.45, 5)
+	_fruit_line(229.0, 250.0, -2.45, 5)
+	_fruit_line(252.0, 263.0, 1.4, 3)
+	_fruit_arc(266.0, 0.0, 5.4, 1.8, 6)
+	_fruit_line(269.0, 283.0, 2.5, 4)
+	_fruit_line(270.0, 282.0, -2.5, 4)
+	_fruit_arc(274.5, 2.2, 3.4, 1.8, 4)
+	_fruit_arc(278.5, 0.0, 3.8, 1.9, 5)
+	# --- Act III
+	_fruit_line(285.0, 299.0, -2.5, 4)
+	_fruit_line(285.0, 291.0, 2.5, 3)
+	_fruit_line(293.0, 299.0, 2.2, 3, 2.08)
+	_fruit_arc(288.0, 0.0, 3.4, 1.5, 3, 1.2)
+	_fruit_arc(302.0, 0.0, 5.4, 1.8, 6)
+	_fruit_line(305.0, 315.0, 2.4, 3)
+	_fruit_arc(318.0, 0.0, 5.4, 1.8, 6)
+	_fruit_line(321.0, 346.0, -2.4, 6)
+	_fruit_line(332.0, 344.0, 2.4, 4)
+	_fruit_arc(350.0, 0.0, 5.4, 1.8, 6)
+	_fruit_line(354.0, 366.0, 2.4, 4)
+	_fruit_arc(370.0, 0.0, 5.4, 1.8, 6)
+	_fruit_line(373.0, 387.0, -2.3, 4)
+	_fruit_arc(390.0, 0.0, 5.4, 1.8, 6)
+	_fruit_line(393.0, 409.0, -1.8, 5)
+
+	# Remove fruits that would sit inside crate meshes
+	var filtered: Array[Dictionary] = []
+	for f in _fruits:
+		var ok := true
+		for c in crates:
+			if absf(f["s"] - c.s) < 0.82 and absf(f["lat"] - c.lateral) < 0.82 and absf(f["y"] - (c.base_y + 0.7)) < 1.0:
+				ok = false
+				break
+		if ok:
+			filtered.append(f)
+	_fruits = filtered
+
+	var tmp := Assets.scene("fruit").instantiate()
+	var fm := Assets.first_mesh(tmp)
+	tmp.free()
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = fm
+	mm.instance_count = _fruits.size()
+	_fruit_mm = mm
+	_fruit_mmi = MultiMeshInstance3D.new()
+	_fruit_mmi.multimesh = mm
+	_fruit_mmi.name = "SunfruitField"
+	_fruit_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	world_root.add_child(_fruit_mmi)
+	_update_fruits(0.0)
+
+
+func _update_fruits(_delta: float) -> void:
+	if _fruit_mm == null:
+		return
+	var scl := Vector3.ONE * 0.82
+	for i in _fruits.size():
+		var f: Dictionary = _fruits[i]
+		if f["taken"]:
+			_fruit_mm.set_instance_transform(i, Transform3D(Basis().scaled(Vector3.ZERO), Vector3.ZERO))
+			continue
+		var bob := sin(_t * 2.6 + float(f["phase"])) * 0.085
+		var bas := Basis(Vector3.UP, _t * 1.9 + float(f["phase"])).scaled(scl)
+		_fruit_mm.set_instance_transform(i, Transform3D(bas, Rail.to_world(f["s"], f["lat"], float(f["y"]) + bob)))
+
+
+func _collect_fruits() -> void:
+	if player == null or player.dead:
+		return
+	var pc := player.global_position
+	for i in _fruits.size():
+		var f: Dictionary = _fruits[i]
+		if f["taken"]:
+			continue
+		if absf(float(f["s"]) - player.s) > 1.25:
+			continue
+		if absf(float(f["lat"]) - player.lateral) > 1.15:
+			continue
+		var fy: float = float(f["y"])
+		if absf(pc.y - fy) > 1.35:
+			continue
+		f["taken"] = true
+		var wpos := Rail.to_world(f["s"], f["lat"], fy)
+		_fruit_mm.set_instance_transform(i, Transform3D(Basis().scaled(Vector3.ZERO), Vector3.ZERO))
+		Audio.play_sfx("fruit", 1.0, -5.0, 0.05)
+		vfx.spark_burst(wpos, Color("ffd257"), 5, 3.2, 140.0, 0.32, 0.16, -2.0)
+		award_fruits(1, wpos, 0)
+
+
+# ------------------------------------------------------------------ player & camera
+func _build_player() -> void:
+	player = Player.new()
+	player.setup(self)
+	player.name = "Rakkan"
+	world_root.add_child(player)
+	player.place_at(3.0, 0.0, 0.0)
+	player.stats_changed.connect(_on_player_stats_changed)
+
+
+func _build_camera() -> void:
+	camera = Camera3D.new()
+	camera.name = "StageCamera"
+	camera.fov = 58.0
+	camera.near = 0.1
+	camera.far = 560.0
+	camera.current = true
+	add_child(camera)
+	_sun_halo = MeshInstance3D.new()
+	var hq := QuadMesh.new()
+	hq.size = Vector2(100.0, 100.0)
+	_sun_halo.mesh = hq
+	_sun_halo.material_override = Assets.make_glow_texture(Color(1.0, 0.62, 0.28, 0.7), 0.45, 2.6)
+	_sun_halo.position = Vector3(-150.0, 88.0, -390.0)
+	_sun_halo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_sun_halo.extra_cull_margin = 220.0
+	camera.add_child(_sun_halo)
+	_sun_core = MeshInstance3D.new()
+	var cq := QuadMesh.new()
+	cq.size = Vector2(30.0, 30.0)
+	_sun_core.mesh = cq
+	_sun_core.material_override = Assets.make_glow_texture(Color(1.0, 0.9, 0.68, 0.95), 0.78, 1.7)
+	_sun_core.position = Vector3(-150.0, 88.0, -389.0)
+	_sun_core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_sun_core.extra_cull_margin = 220.0
+	camera.add_child(_sun_core)
+	_cam_snap()
+
+
+func _camera_target_params() -> Dictionary:
+	var s := player.s
+	var p := {"behind": 6.4, "lateral": 0.0, "height": 3.25, "fov": 58.0, "ahead": 5.8, "lat_blend": 0.42, "look_y": 1.15}
+	if s >= 80.0 and s <= 114.0 and not chase_active:
+		# Act I jungle: side-scroll angle from the left
+		p = {"behind": 4.4, "lateral": -5.6, "height": 2.75, "fov": 50.0, "ahead": 2.4, "lat_blend": 0.72, "look_y": 1.15}
+	elif s >= 201.0 and s <= 231.0 and not chase_active:
+		# Act II collapsing bridge: side-scroll angle from the right
+		p = {"behind": 4.6, "lateral": 5.6, "height": 2.9, "fov": 50.0, "ahead": 2.4, "lat_blend": 0.72, "look_y": 1.15}
+	elif chase_active and not switched:
+		p = {"behind": 11.2, "lateral": 7.2, "height": 3.95, "fov": 66.0, "ahead": 5.2, "lat_blend": 0.4, "look_y": 1.2}
+	return p
+
+
+func _cam_snap() -> void:
+	if player == null or camera == null:
+		return
+	var p := _camera_target_params()
+	_cam_behind = p["behind"]; _cam_lateral = p["lateral"]; _cam_height = p["height"]; _cam_fov = p["fov"]
+	_cam_ahead = p["ahead"]; _cam_lat_blend = p["lat_blend"]; _cam_look_y = p["look_y"]
+	_cam_pos = Rail.to_world(player.s - _cam_behind, _cam_lateral + player.lateral * 0.12, _cam_height)
+	_cam_look = Rail.to_world(player.s + _cam_ahead, player.lateral * _cam_lat_blend, _cam_look_y)
+	_apply_camera(0.0)
+
+
+func _apply_camera(_delta: float) -> void:
+	var dirv := _cam_look - _cam_pos
+	if dirv.length() < 0.05:
+		dirv = Rail.tangent(player.s)
+	var sh := Vector3.ZERO
+	if _shake_amp > 0.0005 and SaveData.screen_shake:
+		sh = Vector3(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0), randf_range(-0.6, 0.6)) * _shake_amp
+	camera.fov = _cam_fov
+	camera.look_at_from_position(_cam_pos + sh, _cam_look + sh * 0.4, Vector3.UP)
+
+
+func camera_shake(amount: float) -> void:
+	_shake_amp = maxf(_shake_amp, amount)
+
+
+func _update_camera(delta: float) -> void:
+	if player == null or camera == null:
+		return
+	var p := _camera_target_params()
+	var k := 1.0 - exp(-3.6 * delta)
+	_cam_behind = lerpf(_cam_behind, p["behind"], k)
+	_cam_lateral = lerpf(_cam_lateral, p["lateral"], k)
+	_cam_height = lerpf(_cam_height, p["height"], k)
+	_cam_fov = lerpf(_cam_fov, p["fov"], k)
+	_cam_ahead = lerpf(_cam_ahead, p["ahead"], k)
+	_cam_lat_blend = lerpf(_cam_lat_blend, p["lat_blend"], k)
+	_cam_look_y = lerpf(_cam_look_y, p["look_y"], k)
+
+	var desired_pos := Rail.to_world(player.s - _cam_behind, _cam_lateral + player.lateral * 0.12, _cam_height)
+	var desired_look := Rail.to_world(player.s + _cam_ahead, player.lateral * _cam_lat_blend, _cam_look_y)
+	var kp := 1.0 - exp(-7.5 * delta)
+	_cam_pos = _cam_pos.lerp(desired_pos, kp)
+	_cam_look = _cam_look.lerp(desired_look, 1.0 - exp(-9.0 * delta))
+	_shake_amp *= exp(-6.5 * delta)
+	_apply_camera(delta)
+
+
+# ------------------------------------------------------------------ main loop
+func _process(delta: float) -> void:
+	_t += delta
+	if not finished:
+		run_time += delta
+	_update_camera(delta)
+	_apply_env(delta, false)
+	_update_fruits(delta)
+	_update_foliage(delta)
+	_update_portal_fx(delta)
+	_animate_torches()
+	if finished:
+		return
+	_check_hints()
+	_update_planks(delta)
+	_collect_fruits()
+	if not player.dead:
+		_check_switch_trigger()
+		_check_portal_zone(delta)
+
+
+func _physics_process(delta: float) -> void:
+	if finished or player == null:
+		return
+	# Projectiles
+	_update_projectiles(delta)
+	# Chase wall logic
+	_update_chase(delta)
+
+
+func _update_foliage(delta: float) -> void:
+	for c in _sway_crowns:
+		var n: Node3D = c["node"]
+		if not is_instance_valid(n):
+			continue
+		var ph: float = c["phase"]
+		var sp: float = c["speed"]
+		n.rotation.x = sin(_t * 1.15 * sp + ph) * 0.055 + sin(_t * 2.1 * sp + ph * 1.7) * 0.018
+		n.rotation.z = sin(_t * 0.9 * sp + ph * 1.3) * 0.065
+		n.rotation.y = sin(_t * 0.55 * sp + ph) * 0.04
+	for b in _sway_bushes:
+		var bn: Node3D = b["node"]
+		if not is_instance_valid(bn):
+			continue
+		var ph2: float = b["phase"]
+		var sp2: float = b["speed"]
+		bn.rotation.z = sin(_t * sp2 + ph2) * 0.055
+		bn.rotation.x = sin(_t * sp2 * 0.77 + ph2 * 1.4) * 0.032
+
+
+func _animate_torches() -> void:
+	for g in _torch_glows:
+		var n: MeshInstance3D = g["node"]
+		if is_instance_valid(n):
+			var ph: float = g["phase"]
+			var sc := 1.0 + 0.1 * sin(_t * 8.5 + ph) + 0.04 * sin(_t * 17.0 + ph)
+			n.scale = Vector3(sc, sc, sc)
+
+
+func _update_portal_fx(delta: float) -> void:
+	if portal_mat == null:
+		return
+	if switched and portal_energy < 1.0:
+		portal_energy = minf(1.0, portal_energy + delta * 0.7)
+		portal_mat.set_shader_parameter("energy", portal_energy)
+		portal_mat.set_shader_parameter("spin_speed", 1.0 + portal_energy * 1.35)
+		if portal_energy > 0.05:
+			portal_glow.visible = true
+			var gm: ShaderMaterial = portal_glow.material_override
+			gm.set_shader_parameter("energy", 0.2 + portal_energy * 0.62 + 0.08 * sin(_t * 4.0))
+	if portal_glow and portal_glow.visible:
+		var gm2: ShaderMaterial = portal_glow.material_override
+		gm2.set_shader_parameter("energy", 0.18 + portal_energy * 0.58 + 0.06 * sin(_t * 4.0))
+
+
+# ------------------------------------------------------------------ env blend
+func _apply_env(delta: float, snap: bool) -> void:
+	var pal: Dictionary = ACT_PALETTES.get(_act, ACT_PALETTES[1])
+	if snap or _env_snap:
+		_env_cur = pal.duplicate()
+		_env_snap = false
+	else:
+		var k := 1.0 - exp(-0.85 * delta)
+		for key in pal.keys():
+			if pal[key] is Color:
+				_env_cur[key] = (_env_cur[key] as Color).lerp(pal[key], k)
+			else:
+				_env_cur[key] = lerpf(float(_env_cur[key]), float(pal[key]), k)
+	sky_mat.sky_top_color = _env_cur["sky_top"]
+	sky_mat.sky_horizon_color = _env_cur["sky_horizon"]
+	sky_mat.ground_horizon_color = _env_cur["ground_horizon"]
+	sky_mat.ground_bottom_color = _env_cur["ground_bottom"]
+	env.fog_light_color = _env_cur["fog"]
+	env.fog_density = _env_cur["fog_density"]
+	env.ambient_light_energy = _env_cur["ambient"]
+	sun_light.light_color = _env_cur["sun_color"]
+	sun_light.light_energy = _env_cur["sun_energy"]
+	if ocean_mat:
+		ocean_mat.set_shader_parameter("deep_color", _env_cur["ocean_deep"])
+		ocean_mat.set_shader_parameter("shallow_color", _env_cur["ocean_shallow"])
+		ocean_mat.set_shader_parameter("foam_color", _env_cur["ocean_foam"])
+		ocean_mat.set_shader_parameter("horizon_color", _env_cur["fog"])
+
+
+func _set_act(new_act: int) -> void:
+	if new_act == _act:
+		return
+	_act = new_act
+	act_banner_requested.emit(_act)
+
+
+# ------------------------------------------------------------------ gameplay events
+func _on_player_stats_changed() -> void:
+	stats_changed.emit()
+
+
+func _emit_stats() -> void:
+	stats_changed.emit()
+
+
+func toast(key: String) -> void:
+	toast_requested.emit(key)
+
+
+func award_fruits(n: int, pos: Vector3, visual_count: int = 0) -> void:
+	fruits_total += n
+	if visual_count > 0:
+		vfx.fruit_arc(pos + Vector3(0, 0.25, 0), visual_count, 5.0 + minf(2.0, float(visual_count) * 0.12))
+	var got_life := false
+	while fruits_total >= _next_life_at:
+		_next_life_at += 100
+		lives += 1
+		got_life = true
+	if got_life:
+		Audio.play_sfx("fruit_big", 1.0, -1.0)
+		toast("toast_extra_life")
+		vfx.spark_burst(player.global_position + Vector3(0, 0.8, 0), Color("ffe27a"), 26, 9.0, 180.0, 0.7, 0.3, -5.0)
+		vfx.glow_flash(player.global_position + Vector3(0, 0.6, 0), Color("ffd257"), 1.4, 5.0, 0.45)
+	_emit_stats()
+
+
+func on_crate_broken(crate: Crate, pos: Vector3, _play_fx: bool = true) -> void:
+	if crate.is_breakable():
+		box_broken += 1
+	_emit_stats()
+
+
+func activate_checkpoint(crate_ref: Crate) -> void:
+	var idx := -1
+	for i in [172.0, 272.0, 324.0].size():
+		if is_equal_approx(crate_ref.s, [172.0, 272.0, 324.0][i]):
+			idx = i
+	if idx >= 0 and idx > cp_index:
+		cp_index = idx
+		respawn_s = cp_positions[idx + 1].x
+		respawn_lat = cp_positions[idx + 1].y
+	respawn_tier = 2
+	var pl := player
+	var first_tier2 := pl.base_tier < 2
+	pl.upgrade_to_tier2(true)
+	Audio.play_sfx("checkpoint", 1.0, -2.0)
+	var p := Rail.to_world(crate_ref.s, crate_ref.lateral, 1.0)
+	vfx.shockwave(Rail.to_world(crate_ref.s, crate_ref.lateral, 0.08), Color("7df7ff"), 3.4, 0.55)
+	vfx.spark_burst(p, Color("ffe27a"), 26, 10.0, 180.0, 0.8, 0.3, -4.0)
+	vfx.glow_flash(p, Color("7df7ff"), 1.6, 6.5, 0.55)
+	camera_shake(0.24)
+	if first_tier2:
+		toast("toast_tier2")
+	else:
+		toast("toast_checkpoint")
+	_emit_stats()
+
+
+func on_enemy_defeated(_enemy: Enemy, _pos: Vector3, _cause: String) -> void:
+	pass
+
+
+func on_golden_end() -> void:
+	pass
+
+
+# ------------------------------------------------------------------ combat hooks
+func spin_attack(player_pos: Vector3, pl: Node) -> void:
+	for c in crates:
+		if c.broken:
+			continue
+		var delta := c.global_position - player_pos
+		var dxz := Vector2(delta.x, delta.z).length()
+		if dxz < 1.82 and absf(delta.y) < 1.75:
+			c.on_spin(pl)
+	for e in enemies:
+		if not e.alive:
+			continue
+		var de := e.global_position - player_pos
+		var dxz2 := Vector2(de.x, de.z).length()
+		if dxz2 < 1.9 and absf(de.y) < 1.85:
+			e.on_spin(pl)
+	for pr in projectiles:
+		if pr["dead"]:
+			continue
+		var dp: Vector3 = pr["pos"] - (player_pos + Vector3(0, 0.1, 0))
+		if dp.length() < 1.75:
+			pr["dead"] = true
+			vfx.spark_burst(pr["pos"], Color("ffb347"), 12, 7.0, 180.0, 0.4, 0.2, -3.0)
+			Audio.play_sfx("crate_clank", 1.3, -6.0)
+			_remove_projectile(pr)
+
+
+func slam_attack(player_pos: Vector3, radius: float, pl: Node) -> void:
+	var foot_y := player_pos.y - Player.FEET_OFFSET
+	var center := Vector3(player_pos.x, foot_y + 0.5, player_pos.z)
+	for c in crates:
+		if c.broken:
+			continue
+		var dc := c.global_position - Vector3(player_pos.x, c.global_position.y, player_pos.z)
+		# use horizontal distance + base height proximity
+		var ds := absf(c.s - pl.s)
+		var dl := absf(c.lateral - pl.lateral)
+		if sqrt(ds * ds + dl * dl) <= radius + 0.35 and absf((c.base_y + 0.5) - foot_y) < 1.7:
+			c.on_slam(pl)
+	for e in enemies:
+		if e.alive:
+			e.on_slam(pl, center, radius)
+	_emit_stats()
+
+
+func tnt_exploded(source: Crate, pos: Vector3, radius: float) -> void:
+	Audio.play_sfx("explosion", 1.0, 0.0)
+	vfx.explosion(pos, radius)
+	camera_shake(0.6)
+	# Damage player by proximity
+	if player and not player.dead:
+		var dp := Vector2(player.global_position.x - pos.x, player.global_position.z - pos.z).length()
+		if dp < radius - 0.7:
+			player.take_hit(pos, "explosion")
+	# Chain to other crates & enemies
+	_blast_others(source, pos, radius)
+	for e in enemies:
+		if e.alive and e.global_position.distance_to(pos) < radius + 0.6:
+			e._die("explosion")
+	_emit_stats()
+
+
+func trigger_nitro(crate_ref: Crate, by_player: Node) -> void:
+	if crate_ref.broken:
+		return
+	var pos := crate_ref.global_position + Vector3(0, 0.55, 0)
+	crate_ref.broken = true
+	crate_ref._disable()
+	# Count it, even though it explodes violently
+	on_crate_broken(crate_ref, pos)
+	Audio.play_sfx("explosion", 1.15, -1.0)
+	Audio.play_sfx("nitro_hiss", 1.0, -3.0)
+	vfx.explosion(pos, Crate.NITRO_RADIUS)
+	vfx.glow_flash(pos + Vector3(0, 0.4, 0), Color("9cff4a"), 1.6, 8.0, 0.45)
+	camera_shake(0.62)
+	# Player damage (Golden Noon ignores it)
+	if player and not player.dead:
+		var dp := Vector2(player.global_position.x - pos.x, player.global_position.z - pos.z).length()
+		if dp < Crate.NITRO_RADIUS - 0.5:
+			player.take_hit(pos, "nitro")
+	# Chain
+	_blast_others(crate_ref, pos, Crate.NITRO_RADIUS)
+	for e in enemies:
+		if e.alive and e.global_position.distance_to(pos) < Crate.NITRO_RADIUS + 0.5:
+			e._die("nitro")
+	_emit_stats()
+
+
+func _blast_others(source: Crate, pos: Vector3, radius: float) -> void:
+	for c in crates:
+		if c == source or c.broken:
+			continue
+		var d := Vector2(c.global_position.x - pos.x, c.global_position.z - pos.z).length()
+		if d <= radius:
+			c.on_blast(player, pos)
+
+
+# ------------------------------------------------------------------ projectiles
+func spawn_projectile(origin: Vector3, velocity: Vector3, _owner_enemy: Node) -> void:
+	var node := Node3D.new()
+	world_root.add_child(node)
+	node.global_position = origin
+	var core := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 0.17
+	sm.height = 0.34
+	sm.radial_segments = 14
+	sm.rings = 8
+	core.mesh = sm
+	var cm := StandardMaterial3D.new()
+	cm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	cm.albedo_color = Color("ff9a3d")
+	core.material_override = cm
+	core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	node.add_child(core)
+	var halo := MeshInstance3D.new()
+	var hq := QuadMesh.new()
+	hq.size = Vector2(1.3, 1.3)
+	halo.mesh = hq
+	halo.material_override = Assets.make_glow_texture(Color(1.0, 0.48, 0.18, 0.85), 1.5, 2.0)
+	halo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	node.add_child(halo)
+	projectiles.append({"node": node, "pos": origin, "vel": velocity, "life": 3.0, "dead": false, "core": core})
+
+
+func _remove_projectile(pr: Dictionary) -> void:
+	pr["dead"] = true
+	if is_instance_valid(pr["node"]):
+		pr["node"].queue_free()
+
+
+func _update_projectiles(delta: float) -> void:
+	if projectiles.is_empty():
+		return
+	var pl := player
+	for pr in projectiles:
+		if pr["dead"]:
+			continue
+		pr["life"] -= delta
+		if pr["life"] <= 0.0:
+			_remove_projectile(pr)
+			continue
+		pr["pos"] += pr["vel"] * delta
+		var node: Node3D = pr["node"]
+		node.global_position = pr["pos"]
+		var sc := 1.0 + 0.15 * sin(_t * 18.0 + pr["life"] * 5.0)
+		pr["core"].scale = Vector3(sc, sc, sc)
+		if pl != null and not pl.dead:
+			var ppos: Vector3 = pr["pos"]
+			var d: float = ppos.distance_to(pl.global_position)
+			if d < 0.68:
+				if pl.spin_active() or pl.golden_active():
+					vfx.spark_burst(pr["pos"], Color("ffd27a"), 12, 7.0, 180.0, 0.4, 0.2, -3.0)
+					Audio.play_sfx("crate_clank", 1.3, -5.0)
+				else:
+					pl.take_hit(pr["pos"], "projectile")
+				_remove_projectile(pr)
+				continue
+		if pr["pos"].y < -0.9:
+			vfx.splash(Vector3(pr["pos"].x, -1.1, pr["pos"].z))
+			_remove_projectile(pr)
+	# compact
+	var keep: Array = []
+	for pr in projectiles:
+		if not pr["dead"]:
+			keep.append(pr)
+	projectiles = keep
+
+
+# ------------------------------------------------------------------ chase wall
+func _update_chase(delta: float) -> void:
+	if switched:
+		if wall_node.visible:
+			wall_dissolve = minf(1.0, wall_dissolve + delta * 0.8)
+			wall_mat.set_shader_parameter("dissolve", wall_dissolve)
+			wall_node.position.y -= delta * 1.2
+			if wall_dissolve >= 1.0:
+				wall_node.visible = false
+				chase_active = false
+		return
+	if respawning or player.dead or finished:
+		return
+	if not chase_active and player.s >= Rail.CHASE_START:
+		chase_active = true
+		wall_s = player.s - 14.4
+		wall_dissolve = 0.0
+		wall_mat.set_shader_parameter("dissolve", 0.0)
+		wall_node.visible = true
+		wall_node.position.y = 0.0
+		camera_shake(0.3)
+		Audio.play_sfx("collapse", 0.55, -2.0)
+		hint_requested.emit("hint_chase", 4.5)
+	if chase_active:
+		wall_s = minf(wall_s + CHASE_SPEED * delta, 398.2)
+		wall_node.global_position = Rail.to_world(wall_s, 0.0, 0.0)
+		wall_node.rotation.y = Rail.yaw(wall_s)
+		var gap := player.s - (wall_s + 4.7)
+		if gap < 8.0 and SaveData.screen_shake:
+			_shake_amp = maxf(_shake_amp, 0.022 + clampf(1.0 - gap / 9.0, 0.0, 1.0) * 0.075)
+		if player.s < wall_s + 6.6 and not player.golden_active():
+			player.take_hit(Rail.to_world(wall_s, 0.0, 2.2), "gloom")
+
+
+# ------------------------------------------------------------------ switch & portal
+func _check_switch_trigger() -> void:
+	if switched:
+		return
+	var sw_pos := Rail.to_world(Rail.SWITCH_S, 2.25, 0.0)
+	var d := player.global_position - sw_pos
+	if Vector2(d.x, d.z).length() < 1.85 and absf((player.global_position.y - Player.FEET_OFFSET)) < 1.8:
+		_activate_switch()
+
+
+func _activate_switch() -> void:
+	if switched:
+		return
+	switched = true
+	Audio.play_sfx("switch", 1.0, 0.0)
+	Audio.play_sfx("portal", 0.9, -3.0)
+	if switch_lamp:
+		switch_lamp.material_override = _lamp_on_mat
+	if switch_glow:
+		switch_glow.material_override = _switch_glow_on_mat
+	if lever_node:
+		var tw := create_tween()
+		tw.tween_property(lever_node, "rotation:x", deg_to_rad(72.0), 0.32).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	if switch_label:
+		switch_label.text = Loc.t("switch_active_tag")
+		switch_label.modulate = Color("8cffa0")
+	if portal_label:
+		portal_label.text = Loc.t("portal_open")
+		portal_label.modulate = Color("8cffa0")
+	portal_mat.set_shader_parameter("color_a", Color(0.18, 0.92, 0.86))
+	portal_mat.set_shader_parameter("color_b", Color(1.0, 0.78, 0.3))
+	portal_mat.set_shader_parameter("color_c", Color(0.98, 0.99, 1.0))
+	if portal_particles:
+		portal_particles.emitting = true
+	camera_shake(0.45)
+	chase_active = false
+	vfx.portal_boom(switch_node.global_position + Vector3(0, 0.3, 0), 3.8)
+	vfx.glow_flash(switch_node.global_position + Vector3(0, 1.2, 0), Color("8dff8a"), 1.6, 7.0, 0.5)
+	# Clear every Nitro crate harmlessly
+	var cleared := 0
+	for c in crates:
+		if c.kind == Crate.Kind.NITRO and not c.broken:
+			c.on_switch_cleared()
+			cleared += 1
+	toast("toast_switch")
+	if cleared > 0:
+		call_deferred("_delayed_toast", "toast_nitro_cleared", 1.4)
+	Audio.play_sfx("nitro_clear", 1.0, -3.0)
+	_emit_stats()
+
+
+func _delayed_toast(key: String, delay: float) -> void:
+	var t := get_tree().create_timer(delay, false)
+	t.timeout.connect(func() -> void:
+		if not finished:
+			toast(key)
+	)
+
+
+func _check_portal_zone(delta: float) -> void:
+	if finished:
+		return
+	var pd := player.s - Rail.PORTAL_S
+	if switched:
+		if absf(pd) < 1.9 and absf(player.lateral) < 1.5 and absf(player.global_position.y - Player.FEET_OFFSET) < 1.9:
+			_finish_stage()
+		return
+	# sealed gate acts as a soft barrier
+	if player.s > Rail.PORTAL_S - 1.45 and absf(player.lateral) < 1.8:
+		var over := player.s - (Rail.PORTAL_S - 1.45)
+		player.global_position -= Rail.tangent(player.s) * over
+		player.s = -player.global_position.z
+		player.lateral = (player.global_position - Rail.point(player.s)).dot(Rail.right(player.s))
+		if _t - _last_locked_toast > 2.8:
+			_last_locked_toast = _t
+			toast("toast_portal_locked")
+
+
+func on_player_died(cause: String) -> void:
+	if respawning or finished:
+		return
+	respawning = true
+	deaths += 1
+	if cause == "fall":
+		vfx.splash(Vector3(player.global_position.x, -1.05, player.global_position.z))
+	lives -= 1
+	_emit_stats()
+	if lives <= 0:
+		_emit_stats()
+		await get_tree().create_timer(1.0, false).timeout
+		if finished:
+			return
+		if is_instance_valid(game):
+			game.on_game_over_requested()
+		return
+	await get_tree().create_timer(0.6, false).timeout
+	if finished or not is_instance_valid(self):
+		return
+	_respawn_player()
+
+
+func _respawn_player() -> void:
+	respawning = false
+	for p in plank_tiles:
+		pass
+	for t in [0.0]:
+		pass
+	# Reset planks, projectiles, wall
+	_reset_planks()
+	for pr in projectiles:
+		_remove_projectile(pr)
+	projectiles.clear()
+	chase_active = false
+	wall_s = -99.0
+	wall_node.visible = false
+	wall_dissolve = 0.0
+	wall_mat.set_shader_parameter("dissolve", 0.0)
+	player.respawn_at(respawn_s, respawn_lat, respawn_tier)
+	_act = act_for_s(respawn_s)
+	_emit_stats.call_deferred()
+	_cam_snap()
+	hint_requested.emit("toast_checkpoint", 1.8)
+
+
+func _finish_stage() -> void:
+	if finished or _end_sent:
+		return
+	_end_sent = true
+	finished = true
+	player.dead = true
+	player.velocity = Vector3.ZERO
+	Audio.play_sfx("portal", 1.1, 0.0)
+	vfx.glow_flash(player.global_position + Vector3(0, 0.6, 0), Color("7df7ff"), 2.0, 11.0, 0.7)
+	vfx.spark_burst(player.global_position + Vector3(0, 0.6, 0), Color("ffe27a"), 34, 11.0, 180.0, 0.9, 0.3, -3.0)
+	_final_stats = get_stats()
+	_save_records()
+	var t := get_tree().create_timer(0.55, false)
+	t.timeout.connect(func() -> void:
+		if is_instance_valid(game):
+			game.on_stage_clear_requested(_final_stats)
+	)
+
+
+func _save_records() -> void:
+	var gem := bool(_final_stats.get("box_gem", false))
+	SaveData.box_gem = SaveData.box_gem or gem
+	SaveData.best_fruits = maxi(SaveData.best_fruits, int(_final_stats.get("fruits", 0)))
+	if time_trial:
+		var prev := SaveData.best_time
+		if prev <= 0.0 or run_time < prev:
+			_new_record = true
+			SaveData.best_time = run_time
+			_final_stats["new_record"] = true
+		_final_stats["best_time"] = SaveData.best_time
+	else:
+		_final_stats["best_time"] = SaveData.best_time
+	_final_stats["new_record"] = _new_record
+	SaveData.save_settings()
+
+
+func get_stats() -> Dictionary:
+	var pct := 0.0
+	if box_total > 0:
+		pct = 100.0 * float(box_broken) / float(box_total)
+	return {
+		"fruits": fruits_total,
+		"crates_broken": box_broken,
+		"crates_total": box_total,
+		"crates_pct": pct,
+		"box_gem": box_broken >= box_total and box_total > 0,
+		"time": run_time,
+		"best_time": SaveData.best_time,
+		"new_record": _new_record,
+		"deaths": deaths,
+		"trial": time_trial,
+		"lives": lives,
+		"crates_remaining": box_total - box_broken,
+	}
+
+
+# ------------------------------------------------------------------ hints
+func _check_hints() -> void:
+	if player == null:
+		return
+	var s := player.s
+	var table := [
+		[3.4, "hint_move"], [6.8, "hint_spin"], [14.6, "hint_spring"], [52.4, "toast_secret"], [97.0, "hint_slam"],
+		[115.0, "hint_spiketotem"], [140.5, "hint_hound"], [157.0, "hint_tnt"], [167.5, "hint_cp"], [198.5, "hint_bridge"],
+		[251.0, "hint_nitro"], [285.8, "hint_golden"], [399.0, "hint_switch"],
+	]
+	for h in table:
+		var th: float = h[0]
+		var key: String = h[1]
+		if _hints.has(key):
+			continue
+		if s >= th:
+			_hints[key] = true
+			if key.begins_with("hint_"):
+				hint_requested.emit(key, 4.6)
+			else:
+				toast_requested.emit(key)
+	# act progression
+	var new_act := act_for_s(s)
+	if new_act != _act:
+		_set_act(new_act)
+
+
+# ------------------------------------------------------------------ language refresh
+func refresh_language() -> void:
+	if portal_label:
+		portal_label.text = Loc.t("portal_open" if switched else "portal_sealed")
+		portal_label.modulate = Color("8cffa0") if switched else Color("ffd27a")
+	if switch_label:
+		switch_label.text = Loc.t("switch_active_tag" if switched else "switch_tag")
+	for c in crates:
+		c.refresh_language()
+
+
+func apply_shadows(enabled: bool) -> void:
+	if sun_light:
+		sun_light.shadow_enabled = enabled
+
+
+# ------------------------------------------------------------------ QA / debug helpers
+func debug_teleport(s_val: float, lat: float = 0.0, ground_y: float = 0.0) -> void:
+	s_val = clampf(s_val, 1.0, Rail.STAGE_LENGTH - 2.0)
+	player.dead = false
+	player.teleport_to(s_val, lat)
+	if ground_y > 0.01:
+		player.global_position.y = ground_y + Player.FEET_OFFSET + 0.05
+	s_val = -player.global_position.z
+	respawning = false
+	# move enemy harmlessly ahead? keep logic
+	_act = act_for_s(s_val)
+	_env_snap = true
+	_apply_env(0.0, true)
+	_cam_snap()
+	_emit_stats()
+
+
+func debug_clear_all_crates() -> void:
+	for c in crates:
+		if c.broken:
+			continue
+		if c.kind == Crate.Kind.IRON:
+			continue
+		if c.kind == Crate.Kind.NITRO:
+			if not switched:
+				c.on_switch_cleared()
+			elif not c.broken:
+				c.on_switch_cleared()
+		else:
+			c._break(true)
+	_emit_stats()
+
+
+func debug_activate_switch() -> void:
+	_activate_switch()
+
+
+func debug_kill(cause: String = "fall") -> void:
+	if player and is_instance_valid(player):
+		player.die(cause)
+
+
+func debug_set_lives(n: int) -> void:
+	lives = maxi(1, n)
+	_emit_stats()

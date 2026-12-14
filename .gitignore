@@ -1,0 +1,20 @@
+# Godot caches
+.godot/
+*.translation
+
+# Local QA output (curated screenshots live in docs/screenshots/)
+qa_shots/
+qa_report.json
+
+# Python / tooling scratch
+__pycache__/
+*.pyc
+tools/qa/__pycache__/
+
+# Logs and OS cruft
+*.log
+.DS_Store
+Thumbs.db
+
+# Import metadata accidentally emitted into the web export folder
+build/*.import
