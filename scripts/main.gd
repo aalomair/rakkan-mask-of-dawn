@@ -2,9 +2,12 @@ extends Node
 ## RAKKAN & THE MASK OF DAWN — application flow, UI menus, cutscenes, pause/game-over/tally, QA bridge.
 
 const TITLE_MUSIC := "title"
-const GAME_VERSION := "1.0.0"
+const GAME_VERSION := "2.0.0"
+const LOGO_EN := preload("res://assets/ui/logo_en.png")
+const LOGO_AR := preload("res://assets/ui/logo_ar.png")
 
 var vfx: Vfx
+var post_fx: PostFX
 var diorama: Diorama
 var hud: Hud
 var ui_layer: CanvasLayer
@@ -48,6 +51,11 @@ func _ready() -> void:
 	vfx = Vfx.new()
 	vfx.name = "Vfx"
 	add_child(vfx)
+
+	post_fx = PostFX.new()
+	post_fx.name = "PostFX"
+	add_child(post_fx)
+	_set_post_mood("title")
 
 	ui_layer = CanvasLayer.new()
 	ui_layer.layer = 10
@@ -182,7 +190,12 @@ func _row(v: VBoxContainer, label_text: String, control: Control, label_w: float
 	if desc != "":
 		var d := UIKit.label(desc, 17, UIKit.MUTED, 600, false, UIKit.rtl_align(), 0, UIKit.INK, true)
 		d.custom_minimum_size = Vector2(label_w + 40, 0)
-		v.add_child(d)
+		var dm := MarginContainer.new()
+		dm.layout_direction = Loc.dir()
+		dm.add_theme_constant_override("margin_top", 2)
+		dm.add_theme_constant_override("margin_bottom", 4)
+		dm.add_child(d)
+		v.add_child(dm)
 	return row
 
 
@@ -218,13 +231,32 @@ func _show_title() -> void:
 		diorama.refresh_layout()
 	if _audio_unlocked:
 		Audio.play_music(TITLE_MUSIC, 0.8)
+	_set_post_mood("title")
 	_show_title_ui()
+
+
+func _set_post_mood(kind: String) -> void:
+	if post_fx == null:
+		return
+	match kind:
+		"title":
+			post_fx.set_style(Color(1.0, 0.87, 0.7), 0.035, 0.5, 0.022, Color(1.0, 0.74, 0.34), 0.0, 0.55)
+		"cutscene":
+			post_fx.set_style(Color(1.0, 0.86, 0.68), 0.04, 0.6, 0.028, Color(1.0, 0.74, 0.34), 0.12, 0.5)
+		"tally":
+			post_fx.set_style(Color(1.0, 0.9, 0.75), 0.035, 0.5, 0.02, Color(1.0, 0.8, 0.4), 0.15, 0.6)
+		"gameover":
+			post_fx.set_style(Color(0.72, 0.66, 0.9), 0.05, 0.62, 0.03, Color(0.6, 0.35, 0.95), 0.45, 0.55)
+		"paused":
+			post_fx.set_style(Color(0.82, 0.84, 1.0), 0.03, 0.5, 0.02, Color(0.4, 0.7, 1.0), 0.0, 0.5)
+		_:
+			post_fx.set_style(Color(1.0, 0.86, 0.68), 0.04, 0.38, 0.018, Color(1.0, 0.72, 0.32), 0.0, 0.55)
 
 
 func _show_title_ui() -> void:
 	var root := _new_ui_root()
 	var rtl := Loc.is_rtl()
-	var panel := UIKit.panel(22, 26, 18, Color(1, 0.78, 0.34, 0.4), Color(0.022, 0.06, 0.105, 0.8))
+	var panel := UIKit.panel(22, 26, 18, Color(1, 0.78, 0.34, 0.42), Color(0.022, 0.06, 0.105, 0.86))
 	# Keep the panel Control LTR so its own anchors never get mirrored a second time by the RTL root.
 	# (The VBox inside carries Loc.dir(), so the menu content itself is RTL.)
 	panel.layout_direction = Control.LAYOUT_DIRECTION_LTR
@@ -239,28 +271,27 @@ func _show_title_ui() -> void:
 	v.add_theme_constant_override("separation", 6)
 	panel.add_child(v)
 
-	# Logo lockup
-	var logo_row := HBoxContainer.new()
-	logo_row.layout_direction = Loc.dir()
-	logo_row.alignment = BoxContainer.ALIGNMENT_BEGIN if not rtl else BoxContainer.ALIGNMENT_END
-	logo_row.add_theme_constant_override("separation", 8)
-	var logo_icon := UIKit.icon_row("mask", 68)
-	logo_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	logo_row.add_child(logo_icon)
-	var lv := VBoxContainer.new()
-	lv.add_theme_constant_override("separation", -9 if rtl else -5)
-	var title_font_size := 92 if rtl else 82
-	var title_lbl := UIKit.label(Loc.t("game_title"), title_font_size, UIKit.CREAM, 900, true, UIKit.rtl_align(), 12, Color(0.03, 0.07, 0.13))
-	title_lbl.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.55))
-	title_lbl.add_theme_constant_override("shadow_offset_x", 0)
-	title_lbl.add_theme_constant_override("shadow_offset_y", 4)
-	lv.add_child(title_lbl)
-	var sub_lbl := UIKit.label(Loc.t("game_sub"), 30 if rtl else 25, UIKit.GOLD, 900, true, UIKit.rtl_align(), 6, Color(0.03, 0.07, 0.13))
-	lv.add_child(sub_lbl)
-	logo_row.add_child(lv)
-	v.add_child(logo_row)
+	# Painted logo lockup (EN / AR variants include emblem, wordmark, subtitle and chapter line)
+	var logo_tex := TextureRect.new()
+	logo_tex.name = "LogoLockup"
+	logo_tex.texture = LOGO_AR if rtl else LOGO_EN
+	logo_tex.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	logo_tex.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	logo_tex.custom_minimum_size = Vector2(0, 170 if not rtl else 176)
+	logo_tex.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	logo_tex.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	v.add_child(logo_tex)
+	var log_tw := logo_tex.create_tween().set_loops()
+	log_tw.tween_property(logo_tex, "modulate", Color(1.07, 1.05, 1.0, 1.0), 2.4).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	log_tw.tween_property(logo_tex, "modulate", Color(1.0, 1.0, 1.0, 1.0), 2.4).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	var gold_line := ColorRect.new()
+	gold_line.color = Color(1.0, 0.78, 0.34, 0.32)
+	gold_line.custom_minimum_size = Vector2(0, 2)
+	gold_line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	v.add_child(gold_line)
+	v.add_child(UIKit.spacer(0, 2))
 
-	var tag := UIKit.label(Loc.t("game_tag"), 17 if not rtl else 16, UIKit.CREAM, 700, false, UIKit.rtl_align(), 0, UIKit.INK, true)
+	var tag := UIKit.label(Loc.t("game_tag"), 16 if not rtl else 15, UIKit.CREAM, 700, false, UIKit.rtl_align(), 0, UIKit.INK, true)
 	tag.modulate = Color(1, 1, 1, 0.92)
 	v.add_child(tag)
 	v.add_child(UIKit.spacer(0, 2))
@@ -376,6 +407,9 @@ func _close_panel() -> void:
 func _build_settings_panel(root: Control) -> void:
 	var parts := _centered_panel(root, 860.0)
 	var v: VBoxContainer = parts[0]
+	var pan: PanelContainer = parts[1]
+	pan.add_theme_stylebox_override("panel", UIKit.flat(Color(0.03, 0.075, 0.13, 0.95), 28, Color(1, 0.78, 0.34, 0.5), 2, 30, 16, 14))
+	v.add_theme_constant_override("separation", 6)
 	_panel_heading(v, Loc.t("settings_title"), "")
 
 	# Music volume
@@ -416,7 +450,7 @@ func _build_settings_panel(root: Control) -> void:
 	_row(v, Loc.t("sfx_vol"), s_wrap, 250.0)
 
 	# Time Trial toggle
-	var tt_btn := UIKit.toggle_button(Loc.t("on"), Loc.t("off"), SaveData.time_trial, 23, 160)
+	var tt_btn := UIKit.toggle_button(Loc.t("on"), Loc.t("off"), SaveData.time_trial, 23, 230)
 	tt_btn.toggled.connect(func() -> void: pass)
 	tt_btn.pressed.connect(func() -> void:
 		var now_on := UIKit.flip_toggle(tt_btn)
@@ -430,7 +464,7 @@ func _build_settings_panel(root: Control) -> void:
 	_row(v, Loc.t("time_trial"), tt_wrap, 250.0, Loc.t("time_trial_desc"))
 
 	# Screen shake + shadows side by side as two compact rows
-	var sh_btn := UIKit.toggle_button(Loc.t("on"), Loc.t("off"), SaveData.screen_shake, 23, 160)
+	var sh_btn := UIKit.toggle_button(Loc.t("on"), Loc.t("off"), SaveData.screen_shake, 23, 230)
 	sh_btn.pressed.connect(func() -> void:
 		var now_on := UIKit.flip_toggle(sh_btn)
 		SaveData.screen_shake = now_on
@@ -441,7 +475,7 @@ func _build_settings_panel(root: Control) -> void:
 	sh_wrap.add_child(sh_btn)
 	_row(v, Loc.t("screen_shake"), sh_wrap, 250.0)
 
-	var shadow_btn := UIKit.toggle_button(Loc.t("on"), Loc.t("off"), SaveData.shadows, 23, 160)
+	var shadow_btn := UIKit.toggle_button(Loc.t("on"), Loc.t("off"), SaveData.shadows, 23, 230)
 	shadow_btn.pressed.connect(func() -> void:
 		var now_on := UIKit.flip_toggle(shadow_btn)
 		SaveData.shadows = now_on
@@ -455,6 +489,14 @@ func _build_settings_panel(root: Control) -> void:
 	shadow_btn.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	shadow_wrap.add_child(shadow_btn)
 	_row(v, Loc.t("shadows"), shadow_wrap, 250.0, Loc.t("shadows_desc"))
+
+	# Fullscreen (browser fullscreen API on web, native fullscreen on desktop)
+	var fs_btn := UIKit.button(Loc.t("fullscreen_btn"), false, 21, 230)
+	fs_btn.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	fs_btn.pressed.connect(_toggle_fullscreen)
+	var fs_wrap := HBoxContainer.new()
+	fs_wrap.add_child(fs_btn)
+	_row(v, Loc.t("fullscreen"), fs_wrap, 250.0)
 
 	# Language
 	var lang_btn := UIKit.button(Loc.t("lang_btn"), false, 21, 230)
@@ -472,6 +514,18 @@ func _build_settings_panel(root: Control) -> void:
 		_close_panel())
 	_btn_row(v, [back])
 	back.call_deferred("grab_focus")
+
+
+func _toggle_fullscreen() -> void:
+	Audio.play_sfx("ui_select", 1.0, -3.0)
+	if OS.has_feature("web"):
+		JavaScriptBridge.eval("(function(){ if (document.fullscreenElement) { document.exitFullscreen(); } else { var el = document.documentElement; if (el.requestFullscreen) { el.requestFullscreen(); } else if (el.webkitRequestFullscreen) { el.webkitRequestFullscreen(); } } })();", true)
+	else:
+		var cur := DisplayServer.window_get_mode()
+		if cur == DisplayServer.WINDOW_MODE_FULLSCREEN:
+			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+		else:
+			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
 
 
 func _build_controls_panel(root: Control) -> void:
@@ -570,6 +624,7 @@ func _start_cutscene(scene_name: String) -> void:
 	_cut_elapsed = 0.0
 	_cut_dur = 0.0
 	mode = "intro" if scene_name == "intro" else "clear_cut"
+	_set_post_mood("cutscene")
 	if hud:
 		hud.set_play_active(false)
 	Audio.play_music("", 0.45)
@@ -803,6 +858,7 @@ func _pause_game() -> void:
 	get_tree().paused = true
 	Audio.set_paused(true)
 	Audio.play_sfx("ui_select", 0.9, -6.0)
+	_set_post_mood("paused")
 	if hud:
 		hud.set_play_active(false)
 	_build_pause_ui()
@@ -851,6 +907,7 @@ func _resume_game() -> void:
 	get_tree().paused = false
 	Audio.set_paused(false)
 	mode = "playing"
+	_set_post_mood("play")
 	_clear_ui()
 	if hud:
 		hud.set_play_active(true)
@@ -875,6 +932,7 @@ func on_game_over_requested() -> void:
 
 
 func _build_gameover_ui() -> void:
+	_set_post_mood("gameover")
 	var root := _new_ui_root()
 	_dim_backdrop(root, 0.76)
 	var parts := _centered_panel(root, 660.0)
@@ -936,6 +994,7 @@ func _show_tally() -> void:
 
 
 func _show_tally_ui() -> void:
+	_set_post_mood("tally")
 	var root := _new_ui_root()
 	# soft vignette to seat the panel
 	var top_shade := ColorRect.new()
@@ -1208,7 +1267,17 @@ func _qa_call(method: String, payload) -> Variant:
 		"finishStage":
 			if stage:
 				stage.debug_activate_switch()
+				stage.debug_defeat_boss()
 				stage.debug_teleport(Rail.PORTAL_S - 1.0, 0.0)
+			return qa_state()
+		"defeatBoss":
+			if stage:
+				stage.debug_defeat_boss()
+			return qa_state()
+		"damageBoss":
+			if stage and stage.boss != null and is_instance_valid(stage.boss) and stage.boss.is_active():
+				stage.boss.hit_cd = 0.0
+				stage.boss.take_hit(stage.player)
 			return qa_state()
 		"setTimeTrial":
 			var tt := false
@@ -1277,6 +1346,7 @@ func qa_state() -> Dictionary:
 			"slamming": pl._slamming, "on_floor": pl.is_on_floor(), "air_jumps": pl._air_jumps, "slam_count": pl.slam_count,
 			"mask_tier": pl.mask_tier, "shield": pl.shield, "golden_timer": snapf(pl.golden_timer),
 			"switched": stage.switched, "chase": stage.chase_active,
+			"boss": stage.boss_state(), "portal_open": stage.is_portal_open(),
 			"deaths": stage.deaths,
 			"enemies_alive": _enemies_alive(stage),
 			"hint_shown": stage._hints.size(),

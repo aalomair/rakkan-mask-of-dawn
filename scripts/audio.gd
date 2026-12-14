@@ -7,7 +7,7 @@ const SFX_NAMES := [
 	"crate_break", "crate_clank", "spring_bounce", "fruit", "fruit_big", "tnt_tick", "explosion",
 	"nitro_hiss", "hurt", "shield_hit", "shield_refill", "checkpoint", "tier_up", "golden_start",
 	"golden_end", "switch", "nitro_clear", "portal", "enemy_hit", "projectile", "stomp", "collapse",
-	"game_over", "ambience_wind",
+	"game_over", "ambience_wind", "step_1", "step_2", "step_3", "glass_break", "boss_roar", "boss_hit", "boss_down",
 ]
 
 var _sfx_cache := {}

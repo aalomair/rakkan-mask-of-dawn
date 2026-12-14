@@ -34,6 +34,12 @@ var _pip2: Panel
 var _time_row: Control
 var _time_label: Label
 var _trial_tag: Label
+var _boss_panel: PanelContainer
+var _boss_name: Label
+var _boss_sub: Label
+var _boss_pips: Array[Panel] = []
+var _boss_active := false
+var _boss_sig := ""
 
 
 func setup(main_ref: Node) -> void:
@@ -60,9 +66,12 @@ func build() -> void:
 	add_child(root)
 
 	_build_top_bar()
+	_build_boss()
 	_build_banner()
 	_build_hint()
 	_build_toast()
+	_boss_sig = ""
+	_boss_active = false
 	_apply_visibility()
 	if _play_active and main and main.stage:
 		refresh()
@@ -202,6 +211,83 @@ func _build_top_bar() -> void:
 	_trial_tag = UIKit.label("TIME TRIAL", 13, UIKit.MUTED, 700)
 	_time_row.add_child(_trial_tag)
 	right_box.add_child(_time_row)
+
+
+func _build_boss() -> void:
+	_boss_pips.clear()
+	_boss_panel = PanelContainer.new()
+	_boss_panel.name = "BossPanel"
+	_boss_panel.anchor_left = 0.5
+	_boss_panel.anchor_right = 0.5
+	_boss_panel.offset_left = -250.0
+	_boss_panel.offset_right = 250.0
+	_boss_panel.offset_top = 96.0
+	_boss_panel.offset_bottom = 182.0
+	_boss_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_boss_panel.add_theme_stylebox_override("panel", UIKit.flat(Color(0.065, 0.028, 0.13, 0.88), 16, Color(0.78, 0.45, 1.0, 0.62), 2, 16, 6, 6))
+	_boss_panel.visible = false
+	root.add_child(_boss_panel)
+	var vb := VBoxContainer.new()
+	vb.layout_direction = Loc.dir()
+	vb.add_theme_constant_override("separation", 2)
+	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_boss_panel.add_child(vb)
+	_boss_name = UIKit.label("", 21, Color("f3d8ff"), 900)
+	_boss_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vb.add_child(_boss_name)
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 10)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vb.add_child(row)
+	for i in Boss.MAX_HP:
+		var pip := Panel.new()
+		pip.custom_minimum_size = Vector2(96, 11)
+		pip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		pip.add_theme_stylebox_override("panel", UIKit.flat(Boss.JAR_COLORS[i], 6, Color(1, 1, 1, 0.55), 2, 6, 0, 0))
+		row.add_child(pip)
+		_boss_pips.append(pip)
+	_boss_sub = UIKit.label("", 13, Color("cdbde0"), 700)
+	_boss_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vb.add_child(_boss_sub)
+
+
+func _refresh_boss() -> void:
+	if main == null or main.stage == null:
+		return
+	var st: Stage = main.stage
+	var bs: Dictionary = st.boss_state()
+	var active: bool = bool(bs.get("active", false))
+	var hp_now: int = int(bs.get("hp", 0))
+	_boss_active = active
+	if _boss_panel == null:
+		return
+	var sig := "%s|%d|%s|%d" % [str(active), hp_now, Loc.lang, 1]
+	if sig == _boss_sig:
+		return
+	_boss_sig = sig
+	_boss_panel.visible = active
+	if not active:
+		return
+	if _banner_life > 0.0 or _banner_showing:
+		hide_banner()
+	if _toast_panel and _toast_panel.visible:
+		_toast_panel.offset_top = 204.0
+		_toast_panel.offset_bottom = 252.0
+	_boss_name.text = Loc.t("boss_name")
+	_boss_sub.text = Loc.t("boss_sub")
+	var is_rtl := Loc.is_rtl()
+	for i in _boss_pips.size():
+		var p: Panel = _boss_pips[i]
+		var on := i < hp_now
+		var col: Color = Boss.JAR_COLORS[i]
+		var bg := col if on else Color(0.13, 0.10, 0.2, 0.95)
+		var border := Color(1, 1, 1, 0.6) if on else Color(1, 1, 1, 0.12)
+		p.add_theme_stylebox_override("panel", UIKit.flat(bg, 7, border, 2, 7, 0, 0))
+		p.modulate = Color(1, 1, 1, 1.0) if on else Color(1, 1, 1, 0.5)
+	# In RTL, mirror the row so broken jars still empty from the reading start.
+	if _boss_pips.size() > 0 and _boss_pips[0].get_parent() is HBoxContainer:
+		(_boss_pips[0].get_parent() as HBoxContainer).layout_direction = Control.LAYOUT_DIRECTION_RTL if is_rtl else Control.LAYOUT_DIRECTION_LTR
 
 
 func _make_bar(col: Color, width: float) -> Dictionary:
@@ -390,13 +476,13 @@ func show_act_banner(act: int) -> void:
 	var num := Loc.t("act%d_num" % act)
 	var title := Loc.t("act%d_name" % act)
 	var sub := Loc.t("act%d_sub" % act)
-	var l0 := UIKit.label(num, 26, UIKit.GOLD, 800, false, HORIZONTAL_ALIGNMENT_CENTER, 8, UIKit.INK)
-	var l1 := UIKit.label(title, 62 if not Loc.is_rtl() else 60, UIKit.CREAM, 900, true, HORIZONTAL_ALIGNMENT_CENTER, 14, Color(0.02, 0.05, 0.1))
-	var l2 := UIKit.label(sub, 24, UIKit.TEAL, 700, false, HORIZONTAL_ALIGNMENT_CENTER, 8, UIKit.INK)
+	var l0 := UIKit.label(num, 22, UIKit.GOLD, 800, false, HORIZONTAL_ALIGNMENT_CENTER, 8, UIKit.INK)
+	var l1 := UIKit.label(title, 48 if not Loc.is_rtl() else 50, UIKit.CREAM, 900, true, HORIZONTAL_ALIGNMENT_CENTER, 12, Color(0.02, 0.05, 0.1))
+	var l2 := UIKit.label(sub, 20, UIKit.TEAL, 700, false, HORIZONTAL_ALIGNMENT_CENTER, 8, UIKit.INK)
 	_banner.add_child(l0)
 	_banner.add_child(l1)
 	_banner.add_child(l2)
-	_banner_life = 3.0
+	_banner_life = 2.5
 	_banner.visible = true
 	_banner_showing = true
 	# A toast that fires while the act banner is on screen (e.g. Time Trial intro) sits below it.
@@ -411,8 +497,8 @@ func show_act_banner(act: int) -> void:
 	_banner_tween.set_parallel(true)
 	_banner_tween.tween_property(_banner, "modulate:a", 1.0, 0.35)
 	_banner_tween.tween_property(_banner, "position:y", 0.0, 0.4).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	_banner_tween.chain().tween_interval(2.25)
-	_banner_tween.chain().tween_property(_banner, "modulate:a", 0.0, 0.5)
+	_banner_tween.chain().tween_interval(1.8)
+	_banner_tween.chain().tween_property(_banner, "modulate:a", 0.0, 0.45)
 
 
 func hide_banner() -> void:
@@ -453,9 +539,10 @@ func hide_hint() -> void:
 func show_toast(key: String, seconds: float = 2.6) -> void:
 	if not _play_active or _toast_panel == null:
 		return
+	_refresh_boss()
 	_toast_label.text = Loc.t(key)
-	# Under the auto-hiding HUD bar normally; below the act banner while one is showing.
-	var ty := 268.0 if _banner_life > 0.0 or _banner_showing else 108.0
+	# Under the auto-hiding HUD bar normally; below the act banner or boss bar when showing.
+	var ty := 268.0 if _banner_life > 0.0 or _banner_showing else (204.0 if _boss_active else 108.0)
 	_toast_panel.offset_top = ty
 	_toast_panel.offset_bottom = ty + 48.0
 	_toast_panel.visible = true
@@ -496,5 +583,6 @@ func _process(delta: float) -> void:
 	if top_bar:
 		top_bar.modulate.a = _alpha
 	# Live values (timer, golden countdown, shield pips)
+	_refresh_boss()
 	if _alpha > 0.01 or (main and main.stage and main.stage.time_trial):
 		refresh()

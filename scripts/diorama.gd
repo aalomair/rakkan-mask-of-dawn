@@ -48,6 +48,13 @@ var _torch_glows: Array[Dictionary] = []
 var _mote_mat: StandardMaterial3D
 var _built := false
 var _tally_angle := 0.0
+var _sky_clouds: Array[Dictionary] = []
+var _dbirds: Array[Dictionary] = []
+var _sun_halo_mat: ShaderMaterial
+var _sun_core_mat: ShaderMaterial
+var _title_fun_t := 5.5
+var _title_fun_state := 0
+var _title_fun_dur := 0.0
 
 
 func _ready() -> void:
@@ -69,6 +76,7 @@ func _build() -> void:
 	_built = true
 	_build_environment()
 	_build_island()
+	_build_title_extras()
 	_build_characters()
 	_build_ui_camera()
 	configure("title")
@@ -91,16 +99,20 @@ func _build_environment() -> void:
 	sky.sky_material = sky_mat
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 0.38
+	env.ambient_light_energy = 0.33
 	env.ambient_light_sky_contribution = 1.0
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	env.tonemap_exposure = 0.9
+	env.tonemap_exposure = 0.94
 	env.tonemap_white = 1.08
+	env.adjustment_enabled = true
+	env.adjustment_saturation = 1.12
+	env.adjustment_contrast = 1.06
+	env.adjustment_brightness = 1.0
 	env.fog_enabled = true
 	env.fog_light_color = Color("e8b57e")
 	env.fog_light_energy = 0.8
-	env.fog_density = 0.0058
+	env.fog_density = 0.0046
 	env.fog_sun_scatter = 0.28
 	env.fog_sky_affect = 0.3
 	env.fog_aerial_perspective = 0.4
@@ -111,7 +123,7 @@ func _build_environment() -> void:
 	sun_light = DirectionalLight3D.new()
 	sun_light.rotation_degrees = Vector3(-46.0, -32.0, 0.0)
 	sun_light.light_color = Color("ffe0aa")
-	sun_light.light_energy = 0.8
+	sun_light.light_energy = 0.95
 	sun_light.shadow_enabled = true
 	sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	sun_light.directional_shadow_max_distance = 42.0
@@ -417,13 +429,13 @@ func _add_flame(parent: Node3D, pos: Vector3) -> void:
 
 # ------------------------------------------------------------------ characters & engine
 func _build_characters() -> void:
-	hero = Assets.spawn("hero", Vector3(1.5, 0.2, 1.35), PI, 0.88, self)
+	hero = Assets.spawn("hero", Vector3(1.5, 0.2, 1.35), PI, 0.93, self)
 	hero_anim = Assets.anim_player(hero)
 
 	mask_root = Node3D.new()
 	mask_root.position = Vector3(2.5, 1.62, 1.72)
 	add_child(mask_root)
-	mask_scene = Assets.spawn("mask", Vector3.ZERO, PI, 0.74, mask_root)
+	mask_scene = Assets.spawn("mask", Vector3.ZERO, PI, 0.78, mask_root)
 	mask_anim = Assets.anim_player(mask_scene)
 	mask_crown = Assets.find_node(mask_scene, "MaskCrown")
 	mask_feathers = Assets.find_node(mask_scene, "MaskFeathers")
@@ -441,7 +453,7 @@ func _build_characters() -> void:
 	if mask_feathers:
 		mask_feathers.visible = true
 
-	villain = Assets.spawn("villain", Vector3(-1.15, 0.2, 0.45), PI - 0.28, 0.94, self)
+	villain = Assets.spawn("villain", Vector3(-1.15, 0.2, 0.45), PI - 0.28, 0.97, self)
 	villain_anim = Assets.anim_player(villain)
 
 	engine = Assets.spawn("gloom_engine", Vector3(-3.25, 0.2, -1.5), PI, 1.06, self)
@@ -526,6 +538,9 @@ func configure(mode: String) -> void:
 		if portal_mat:
 			portal_mat.set_shader_parameter("energy", 0.5)
 		_tally_angle = 0.0
+		_title_fun_t = 5.5
+		_title_fun_state = 0
+		_title_fun_dur = 0.0
 		# snap camera immediately
 		_update_camera_snap()
 	elif mode == "tally":
@@ -693,10 +708,175 @@ func _process(delta: float) -> void:
 		gem_node.position.y = 0.95 + sin(_t * 2.2) * 0.12
 	if portal_mat:
 		pass
+	if _mode == "title":
+		_title_fun_t -= delta
+		if _title_fun_dur > 0.0:
+			_title_fun_dur -= delta
+			if _title_fun_dur <= 0.0:
+				_play_hero("Idle", true, 1.0)
+				_play_mask("Idle", true, 1.0)
+				_play_villain("Laugh", true, 1.0)
+		elif _title_fun_t <= 0.0:
+			_title_fun_state = (_title_fun_state + 1) % 3
+			if _title_fun_state == 0:
+				_play_hero("Victory", false, 1.0)
+				_title_fun_dur = 1.85
+				_title_fun_t = 6.4
+			elif _title_fun_state == 1:
+				_play_mask("Surge", false, 1.0)
+				_title_fun_dur = 1.5
+				_title_fun_t = 6.8
+			else:
+				_play_villain("Taunt", false, 1.0)
+				_title_fun_dur = 1.9
+				_title_fun_t = 6.2
+	for c in _sky_clouds:
+		var cn: Sprite3D = c["node"]
+		if is_instance_valid(cn):
+			var cb: Vector3 = c["base"]
+			cn.position = cb + Vector3(sin(_t * 0.06 + float(c["phase"])) * 2.2, 0.0, 0.0)
+	if _sun_halo_mat:
+		_sun_halo_mat.set_shader_parameter("energy", 0.5 + 0.07 * sin(_t * 0.8))
+		_sun_core_mat.set_shader_parameter("energy", 0.85 + 0.08 * sin(_t * 1.3))
+	for bd in _dbirds:
+		var bn: Node3D = bd["node"]
+		if not is_instance_valid(bn):
+			continue
+		var ph: float = bd["phase"]
+		var ang: float = ph + _t * float(bd["speed"])
+		var ctr: Vector3 = bd["center"]
+		var rad: float = bd["radius"]
+		bn.position = ctr + Vector3(cos(ang) * rad, sin(ang * 2.0 + ph) * 0.55, sin(ang) * rad * 0.55)
+		bn.rotation.y = -ang + PI * 0.5
+		var ws: Array = bd["wings"]
+		for wi in ws.size():
+			var w: MeshInstance3D = ws[wi]
+			if is_instance_valid(w):
+				var sd := -1.0 if wi == 0 else 1.0
+				w.rotation.z = sd * (0.3 + 0.42 * sin(_t * 7.2 + ph))
 	if _mode == "title" or _mode == "tally":
 		_update_camera(delta)
 	elif _mode == "cutscene":
 		_update_cutscene_camera(delta)
+
+
+# ------------------------------------------------------------------ title backdrop extras
+func _flat_quad(pos: Vector3, size: Vector2, mat: Material, parent: Node = null) -> MeshInstance3D:
+	var q := MeshInstance3D.new()
+	var qm := QuadMesh.new()
+	qm.size = size
+	q.mesh = qm
+	q.material_override = mat
+	q.position = pos
+	q.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	(parent if parent != null else self).add_child(q)
+	return q
+
+
+func _add_blob_shadow(pos: Vector3, size_v: float, opacity: float = 0.5) -> void:
+	var q := MeshInstance3D.new()
+	var qm := QuadMesh.new()
+	qm.size = Vector2(size_v, size_v)
+	q.mesh = qm
+	var m := ShaderMaterial.new()
+	m.shader = load("res://shaders/blob_shadow.gdshader")
+	m.set_shader_parameter("opacity", opacity)
+	q.material_override = m
+	q.rotation_degrees = Vector3(-90, 0, 0)
+	q.position = pos
+	q.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(q)
+
+
+func _build_title_extras() -> void:
+	# --- low golden sun in the sky behind the cast
+	_sun_halo_mat = Assets.make_glow_texture(Color(1.0, 0.64, 0.3, 0.65), 0.55, 2.5)
+	_flat_quad(Vector3(-41.0, 15.7, -138.0), Vector2(54, 54), _sun_halo_mat)
+	_sun_core_mat = Assets.make_glow_texture(Color(1.0, 0.93, 0.72, 0.97), 0.95, 1.5)
+	_flat_quad(Vector3(-41.0, 15.7, -137.5), Vector2(11.5, 11.5), _sun_core_mat)
+	# --- billboard clouds
+	var tex_a: Texture2D = load("res://assets/textures/cloud_a.png")
+	var tex_b: Texture2D = load("res://assets/textures/cloud_b.png")
+	var cloud_pos := [
+		[Vector3(7.8, 7.0, -54.0), 0.95, 0], [Vector3(23.4, 5.2, -76.0), 1.15, 1],
+		[Vector3(36.0, 11.0, -92.0), 1.35, 0], [Vector3(-12.0, 4.2, -80.0), 0.9, 1],
+		[Vector3(-42.0, 13.5, -74.0), 1.2, 0], [Vector3(-66.0, 17.0, -96.0), 1.5, 1],
+		[Vector3(-30.0, 8.0, -62.0), 1.0, 1], [Vector3(58.0, 18.0, -110.0), 1.5, 0],
+	]
+	var tints := [Color(1.0, 0.94, 0.86), Color(1.0, 0.86, 0.78), Color(0.94, 0.9, 1.0), Color(1.0, 0.88, 0.72)]
+	for i in cloud_pos.size():
+		var sp := Sprite3D.new()
+		sp.texture = tex_a if int(cloud_pos[i][2]) == 0 else tex_b
+		sp.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		sp.shaded = false
+		sp.double_sided = true
+		sp.alpha_cut = SpriteBase3D.ALPHA_CUT_DISABLED
+		sp.pixel_size = 0.037
+		sp.position = cloud_pos[i][0]
+		sp.scale = Vector3.ONE * float(cloud_pos[i][1])
+		sp.modulate = tints[i % tints.size()]
+		sp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(sp)
+		_sky_clouds.append({"node": sp, "base": sp.position, "phase": float(i) * 1.13})
+	# --- gulls gliding over the bay
+	var wmat := _mat(Color("fff6e6"), 1.0)
+	wmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var bird_specs := [[Vector3(-8, 9.5, -11), 6.5, 0.11, 0.4], [Vector3(10, 8.5, -15), 8.0, 0.085, 2.1], [Vector3(-2, 12.5, -22), 9.0, 0.07, 4.0]]
+	for i in bird_specs.size():
+		var b := Node3D.new()
+		b.position = bird_specs[i][0]
+		var wings: Array = []
+		for side in [-1.0, 1.0]:
+			var w := MeshInstance3D.new()
+			var wm := BoxMesh.new()
+			wm.size = Vector3(1.15, 0.045, 0.3)
+			w.mesh = wm
+			w.material_override = wmat
+			w.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			w.position = Vector3(side * 0.57, 0, 0)
+			b.add_child(w)
+			wings.append(w)
+		add_child(b)
+		_dbirds.append({"node": b, "center": bird_specs[i][0], "radius": bird_specs[i][1], "speed": bird_specs[i][2], "phase": bird_specs[i][3], "wings": wings})
+	# --- hero's carved sandstone dais with golden & teal rings
+	var stone := _mat(Color("9a7552"), 0.9)
+	var dais := MeshInstance3D.new()
+	var dcm := CylinderMesh.new()
+	dcm.top_radius = 1.55
+	dcm.bottom_radius = 1.78
+	dcm.height = 0.18
+	dcm.radial_segments = 30
+	dcm.rings = 1
+	dais.mesh = dcm
+	dais.material_override = stone
+	dais.position = Vector3(1.5, 0.12, 1.35)
+	add_child(dais)
+	for spec in [[1.34, 1.44, Color("ffc13b"), 0.225, true], [1.02, 1.06, Color("2fe0d0"), 0.228, false]]:
+		var ring := MeshInstance3D.new()
+		var tm := TorusMesh.new()
+		tm.inner_radius = spec[0]
+		tm.outer_radius = spec[1]
+		tm.rings = 40
+		tm.ring_segments = 10
+		ring.mesh = tm
+		var rm := _mat(spec[2], 0.35, 0.45)
+		if not bool(spec[4]):
+			rm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			rm.albedo_color = Color(0.25, 0.95, 0.88)
+		ring.material_override = rm
+		ring.position = Vector3(1.5, spec[3], 1.35)
+		ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(ring)
+	# --- a little playtime still-life: crates & sunfruit on the sand
+	Assets.spawn("crate_standard", Vector3(4.15, 0.2, 2.55), 0.42, 0.62, self)
+	Assets.spawn("crate_mystery", Vector3(4.72, 0.2, 1.78), -0.28, 0.6, self)
+	Assets.spawn("fruit", Vector3(3.55, 0.26, 2.05), 0.4, 0.7, self)
+	Assets.spawn("fruit", Vector3(3.86, 0.26, 2.14), 1.5, 0.62, self)
+	Assets.spawn("fruit", Vector3(-0.15, 0.24, 2.35), 0.2, 0.66, self)
+	# --- soft contact shadows under the main cast for extra grounding
+	_add_blob_shadow(Vector3(1.5, 0.235, 1.35), 1.75, 0.52)
+	_add_blob_shadow(Vector3(-1.15, 0.235, 0.45), 1.5, 0.46)
+	_add_blob_shadow(Vector3(-3.25, 0.24, -1.5), 2.7, 0.42)
 
 
 func _orbit_params() -> Array:
@@ -718,7 +898,7 @@ func _orbit_params() -> Array:
 func _ui_shift() -> float:
 	if _mode == "title":
 		# Arabic UI lives on the right, so pan the camera to put the cast on the left.
-		return 1.45 if Loc.is_rtl() else -1.45
+		return 1.62 if Loc.is_rtl() else -1.62
 	elif _mode == "tally":
 		return 0.0
 	return 0.0

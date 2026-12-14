@@ -71,6 +71,16 @@ var _mask_meshes: Array = []
 var _mask_idle_delay := 0.0
 var _gold_overlay: StandardMaterial3D
 var _gold_sparks: Array[MeshInstance3D] = []
+var _gold_particles: CPUParticles3D
+var _hero_light: OmniLight3D
+var _trail_mi: MeshInstance3D
+var _trail_im: ImmediateMesh
+var _trail_pts: Array[Vector3] = []
+var _squash := 0.0
+var _lean_z := 0.0
+var _lean_x := 0.0
+var _step_timer := 0.0
+var _step_idx := 0
 
 
 func _ready() -> void:
@@ -133,6 +143,17 @@ func _build_visuals() -> void:
 	_hero_aura.position = Vector3(0, 0.1, 0)
 	_hero_aura.visible = false
 	add_child(_hero_aura)
+	_build_gold_particles()
+	_build_scarf_trail()
+	# Soft warm key light so the hero always separates from the bright sand.
+	_hero_light = OmniLight3D.new()
+	_hero_light.light_color = Color(1.0, 0.82, 0.62)
+	_hero_light.light_energy = 0.38
+	_hero_light.omni_range = 4.6
+	_hero_light.omni_attenuation = 1.6
+	_hero_light.shadow_enabled = false
+	_hero_light.position = Vector3(0, 0.25, 0.55)
+	add_child(_hero_light)
 	for i in 3:
 		var sp := MeshInstance3D.new()
 		var sm := SphereMesh.new()
@@ -238,10 +259,16 @@ func respawn_at(s_val: float, lat: float, tier: int) -> void:
 	_coyote = 0.0
 	_air_jumps = 1
 	model_holder.rotation.y = 0.0
+	_trail_pts.clear()
+	_gold_particles.emitting = false
 	_hero_aura.visible = false
 	for sp in _gold_sparks:
 		sp.visible = false
+	_gold_particles.emitting = false
 	place_at(s_val, lat, 0.0)
+	_trail_pts.clear()
+	_squash = 0.0
+	_gold_particles.emitting = false
 	_apply_mask_tier(false)
 	_play_mask("Idle", true, 1.0, 0.0, true)
 	Audio.play_music("stage", 0.7)
@@ -254,6 +281,8 @@ func teleport_to(s_val: float, lat: float) -> void:
 	_spin_timer = 0.0
 	golden_timer = 0.0
 	velocity = Vector3.ZERO
+	_trail_pts.clear()
+	_gold_particles.emitting = false
 	_hero_aura.visible = false
 	for sp in _gold_sparks:
 		sp.visible = false
@@ -348,7 +377,12 @@ func _physics_process(delta: float) -> void:
 	velocity.z = move_toward(velocity.z, target.z, accel * delta)
 
 	if not on_floor:
-		velocity.y = maxf(velocity.y - GRAVITY * delta, -SLAM_SPEED if _slamming else -27.0)
+		var g_now := GRAVITY
+		if not _slamming and absf(velocity.y) < 2.3:
+			g_now *= 0.72
+		if Input.is_action_just_released("jump") and velocity.y > 2.0:
+			velocity.y *= 0.54
+		velocity.y = maxf(velocity.y - g_now * delta, -SLAM_SPEED if _slamming else -27.0)
 	elif velocity.y < 0.0:
 		velocity.y = -0.4
 
@@ -442,6 +476,8 @@ func _do_jump(is_double: bool) -> void:
 	if is_double:
 		_air_jumps -= 1
 		velocity.y = DOUBLE_JUMP_V
+		_squash = 0.11
+		stage.camera_kick(2.2)
 		Audio.play_sfx("double_jump", 1.0, 0.0, 0.03)
 		stage.vfx.shockwave(global_position - Vector3(0, FEET_OFFSET - 0.1, 0), Color("7df7ff"), 1.4, 0.3)
 		stage.vfx.spark_burst(global_position - Vector3(0, FEET_OFFSET, 0), Color("9af7ff"), 8, 4.0, 80.0, 0.35, 0.18, -2.0)
@@ -449,6 +485,8 @@ func _do_jump(is_double: bool) -> void:
 	else:
 		velocity.y = JUMP_V
 		_air_jumps = 1
+		_squash = 0.12
+		stage.camera_kick(1.2)
 		Audio.play_sfx("jump", 1.0, -1.0, 0.04)
 		stage.vfx.dust(global_position - Vector3(0, FEET_OFFSET, 0), 5, 0.8)
 		_play_state_anim("Jump", false, 1.0, 0.05, true)
@@ -462,6 +500,7 @@ func start_spin() -> void:
 	_spin_angle = 0.0
 	Audio.play_sfx("spin", 1.0, 0.0, 0.04)
 	stage.camera_shake(0.07)
+	stage.camera_kick(2.6)
 	_anim_key = ""
 	_play_state_anim("Spin", false, 1.25, 0.04, true)
 
@@ -475,6 +514,7 @@ func start_slam() -> void:
 	velocity.x *= 0.25
 	velocity.z *= 0.25
 	_anim_key = ""
+	stage.camera_kick(3.2)
 	Audio.play_sfx("slam_start", 1.0, -1.0)
 	_play_state_anim("Slam", false, 1.15, 0.05, true)
 
@@ -485,18 +525,142 @@ func _on_landed(pre_vy: float) -> void:
 		_slamming = false
 		velocity.x *= 0.2
 		velocity.z *= 0.2
+		_squash = -0.2
 		Audio.play_sfx("slam_hit", 1.0, 0.0)
 		stage.camera_shake(0.42)
+		stage.camera_kick(1.8)
+		stage.camera_dip(0.22)
+		if stage.has_method("on_player_slam_impact"):
+			stage.on_player_slam_impact(global_position, 2.3)
 		stage.vfx.shockwave(feet, Color("ffd27a"), 2.6, 0.42)
 		stage.vfx.shockwave(feet, Color("7df7ff"), 1.9, 0.34)
 		stage.vfx.dust(feet, 14, 1.5)
 		stage.vfx.splinters(feet + Vector3(0, 0.15, 0), 8, Color(0.9, 0.8, 0.6))
 		stage.slam_attack(global_position, 2.3, self)
 	else:
+		if pre_vy < -3.0:
+			_squash = clampf(pre_vy * 0.014, -0.2, -0.06)
+			stage.camera_dip(clampf(-pre_vy * 0.007, 0.02, 0.13))
 		if pre_vy < -7.0:
 			Audio.play_sfx("land", 1.0, -5.0, 0.06)
 			stage.vfx.dust(feet, 7, 1.0)
 			stage.camera_shake(0.07)
+		elif pre_vy < -3.0:
+			stage.vfx.dust(feet, 3, 0.65)
+
+
+# ------------------------------------------------------------------ polish: scarf ribbon, sparks
+func _build_gold_particles() -> void:
+	var p := CPUParticles3D.new()
+	p.amount = 28
+	p.lifetime = 0.95
+	p.emitting = false
+	p.local_coords = true
+	p.randomness = 0.7
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	mat.vertex_color_use_as_albedo = true
+	mat.albedo_texture = Assets.soft_tex()
+	mat.albedo_color = Color("ffe27a")
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	var q := QuadMesh.new()
+	q.size = Vector2(0.17, 0.17)
+	q.material = mat
+	p.mesh = q
+	p.position = Vector3(0, 0.12, 0)
+	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	p.emission_sphere_radius = 0.55
+	p.direction = Vector3(0, 1, 0)
+	p.spread = 78.0
+	p.gravity = Vector3(0, 0.6, 0)
+	p.initial_velocity_min = 0.3
+	p.initial_velocity_max = 1.25
+	p.scale_amount_min = 0.45
+	p.scale_amount_max = 1.25
+	var grad := Gradient.new()
+	grad.set_color(0, Color(1.0, 0.93, 0.62, 1.0))
+	grad.set_color(1, Color(1.0, 0.55, 0.15, 0.0))
+	p.color_initial_ramp = grad
+	add_child(p)
+	_gold_particles = p
+
+
+func _build_scarf_trail() -> void:
+	_trail_im = ImmediateMesh.new()
+	_trail_mi = MeshInstance3D.new()
+	_trail_mi.mesh = _trail_im
+	_trail_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_trail_mi.extra_cull_margin = 4.0
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.vertex_color_use_as_albedo = true
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.albedo_color = Color(1, 1, 1, 1)
+	_trail_mi.material_override = m
+	add_child(_trail_mi)
+	_trail_mi.top_level = true
+	_trail_mi.global_transform = Transform3D.IDENTITY
+
+
+func _process(_delta: float) -> void:
+	_update_trail()
+
+
+func _update_trail() -> void:
+	if _trail_mi == null or model_holder == null:
+		return
+	if dead or not is_inside_tree():
+		_trail_mi.visible = false
+		return
+	var anchor := global_position + Vector3(0, 0.5, 0) + model_holder.global_transform.basis.z * 0.24
+	if _trail_pts.is_empty():
+		for i in 16:
+			_trail_pts.append(anchor)
+	else:
+		var prev := _trail_pts[0]
+		var dist := prev.distance_to(anchor)
+		if dist > 0.006:
+			var steps := clampi(int(ceil(dist / 0.15)), 1, 10)
+			for k in steps:
+				var f := float(k + 1) / float(steps)
+				_trail_pts.insert(0, prev.lerp(anchor, f))
+			while _trail_pts.size() > 16:
+				_trail_pts.pop_back()
+		else:
+			_trail_pts[0] = anchor
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		_trail_mi.visible = false
+		return
+	_trail_mi.visible = true
+	var cam_pos := cam.global_position
+	var n := _trail_pts.size()
+	var base_col := Color(1.0, 0.76, 0.3, 0.95) if golden_active() else Color(0.06, 0.72, 0.68, 0.95)
+	var tip_col := Color(1.0, 0.95, 0.78, 0.0) if golden_active() else Color(0.72, 1.0, 0.96, 0.0)
+	var spin_boost := 1.38 if _spin_timer > 0.0 else 1.0
+	_trail_im.clear_surfaces()
+	_trail_im.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
+	for i in n:
+		var p := _trail_pts[i]
+		var t := float(i) / float(n - 1)
+		var width := lerpf(0.17, 0.012, t) * spin_boost
+		var other := _trail_pts[i + 1] if i < n - 1 else _trail_pts[i - 1]
+		var tangent := p - other
+		if tangent.length_squared() < 0.00001:
+			tangent = Vector3(0, 0, 1)
+		var side := tangent.cross(cam_pos - p)
+		if side.length_squared() < 0.00001:
+			side = Vector3.RIGHT
+		side = side.normalized() * width
+		var c := base_col.lerp(tip_col, pow(t, 0.72))
+		_trail_im.surface_set_color(c)
+		_trail_im.surface_add_vertex(p + side)
+		_trail_im.surface_set_color(c)
+		_trail_im.surface_add_vertex(p - side)
+	_trail_im.surface_end()
 
 
 # ------------------------------------------------------------------ damage / mask
@@ -584,6 +748,8 @@ func activate_golden() -> void:
 	_hero_aura.visible = true
 	for sp in _gold_sparks:
 		sp.visible = true
+	if _gold_particles:
+		_gold_particles.emitting = true
 	Audio.play_sfx("golden_start", 1.0, 0.0)
 	Audio.play_music("invincible", 0.25)
 	stage.vfx.shockwave(global_position - Vector3(0, FEET_OFFSET - 0.1, 0), Color("ffd257"), 4.5, 0.6)
@@ -604,6 +770,8 @@ func _end_golden() -> void:
 	_hero_aura.visible = false
 	for sp in _gold_sparks:
 		sp.visible = false
+	if _gold_particles:
+		_gold_particles.emitting = false
 	Audio.play_sfx("golden_end", 1.0, -2.0)
 	Audio.play_music("stage", 0.55)
 	stage.toast("toast_golden_end")
@@ -717,6 +885,36 @@ func _update_visuals(delta: float) -> void:
 			_play_state_anim("Run", true, clampf(hsp / RUN_FWD * 1.08, 0.72, 1.32), 0.11)
 		else:
 			_play_state_anim("Idle", true, 1.0, 0.16)
+	# squash & stretch (landing compresses, jumping stretches)
+	_squash = lerpf(_squash, 0.0, 1.0 - exp(-12.5 * delta))
+	if visual_pivot:
+		visual_pivot.scale = Vector3(1.0 - _squash * 0.45, 1.0 + _squash, 1.0 - _squash * 0.45)
+	# lean into motion and bank with lateral velocity
+	if model_holder:
+		var lat_v := velocity.dot(Rail.right(s))
+		var fwd_v := velocity.dot(Rail.tangent(s))
+		var tz := clampf(-lat_v * 0.022, -0.17, 0.17)
+		var tx := -clampf(fwd_v * 0.011, 0.0, 0.13)
+		if dead:
+			tx = 0.0
+			tz = 0.0
+		var lk := 1.0 - exp(-10.0 * delta)
+		_lean_z = lerpf(_lean_z, tz, lk)
+		_lean_x = lerpf(_lean_x, tx, lk)
+		model_holder.rotation.z = _lean_z
+		model_holder.rotation.x = _lean_x
+	# sand footsteps + tiny dust kicks
+	if is_on_floor() and not dead and Vector2(velocity.x, velocity.z).length() > 2.2 and _spin_timer <= 0.0:
+		_step_timer -= delta
+		if _step_timer <= 0.0:
+			_step_timer = 0.25 + randf() * 0.045
+			_step_idx = (_step_idx + 1) % 3
+			Audio.play_sfx("step_%d" % (_step_idx + 1), 0.9 + randf_range(-0.05, 0.08), -15.0, 0.05)
+			stage.vfx.dust(global_position - Vector3(0, FEET_OFFSET - 0.02, 0), 1, 0.42)
+			if golden_active():
+				stage.vfx.spark_burst(global_position - Vector3(0, FEET_OFFSET, 0), Color("ffe27a"), 2, 1.4, 65.0, 0.25, 0.1, -1.0)
+	elif not is_on_floor():
+		_step_timer = minf(_step_timer, 0.06)
 
 
 func _update_spin_fx(delta: float) -> void:

@@ -44,6 +44,7 @@ A theatrical mad scientist in a patched plum coat with wild white hair, a waxed 
 | **Spike Totem** | A carved, spiked tribal post that turns to face Rakkan with a steady hop | Only the **Spin Attack** (or Golden Noon invincibility) breaks its armour; body-slamming it just makes it shrug and can hurt, and jumping on it hurts. |
 | **Gloom Hound** | A brass-skulled mechanical hound that charges in a straight line and fires bolts from its jaw | Dodge the charge, spin it from the side when it stops to cool down; its bolts can be jumped. |
 | **Gloom Wall** | The Gauntlet's closing curtain of purple gloom that rolls forward from s = 332 m | Run. It speeds up, caps at s = 398.2 just before the Nitro Switch, and Golden Noon lets Rakkan pass through its edge unharmed. |
+| **Gloom Engine (Finale Boss)** | Dr. Qatran's brass-and-glass sun-stealing machine, hovering above the Warp Gate with three orbiting Dawn Jars (amber, emerald, gold) | Throw the Nitro Switch, then Spin (J) or Body Slam (C) the machine to shatter one jar per hit (3 hits). Dodge its slow violet gloom bolts — they can also be spun away. Three shattered jars open the Warp Portal. |
 
 ## 3. The First Dawn — stage flow
 
@@ -53,7 +54,19 @@ A theatrical mad scientist in a patched plum coat with wild white hair, a waxed 
 | --- | --- | --- | --- |
 | **I — Shore of the First Dawn** | 0–128 m | Beach, palms, tide pools, first totems | Movement, spin, spring crates, first Scuttlebots, Spike Totem, TNT, Mystery crates, the hidden **secret palm-cove crate cluster** (three crates at heights, required for 100 % / Box Gem) |
 | **II — Halls of the Sleeping Sun** | 128–284 m | Ancient ruins, arches, pillars, collapsing plank bridge | Hounds, iron/TNT chains, Nitro crates, three Checkpoint crates (s = 172, 272, 324 m), the plank bridge over the sea (s = 204–228 m) |
-| **III — The Gloom Gauntlet** | 284–420 m | Sunset ruin gauntlet under a purple storm | The **Golden Idol** at s = 288 m; the **Gloom Wall** chase begins at s = 332 m; gaps, Nitro rows and hounds; the **Nitro Switch** at s = 404 m clears every Nitro crate and opens the **Warp Portal** at s = 412 m |
+| **III — The Gloom Gauntlet** | 284–420 m | Sunset ruin gauntlet under a purple storm | The **Golden Idol** at s = 288 m; the **Gloom Wall** chase begins at s = 332 m; gaps, Nitro rows and hounds; the **Nitro Switch** at s = 404 m clears every Nitro crate and wakes the **Gloom Engine**; shatter its three orbiting Dawn Jars to open the **Warp Portal** at s = 412 m |
+
+### Finale — The Gloom Engine
+
+The Nitro Switch was never the last lock. The moment the frost clears, Dr. Qatran's Gloom Engine rises out of the sunset and plants itself between Rakkan and the Warp Gate. Its three orbiting **Dawn Jars** — amber, emerald and gold — are the trapped dawns themselves, and the machine spits violet gloom bolts to keep them cradled.
+
+Rakkan answers with the whirlwind: **Spin (J / X)** or **Body Slam (C / Shift)** the machine to crack a jar, bounce off the shockwave, and spin away any bolt that drifts too close. Each broken jar winds the machine tighter — faster gears, a faster orbit, and a final three-way spread of bolts. With the third jar shattered the engine spins apart in a burst of gold and turquoise light, the **Warp Portal** ignites, and the tally screen waits beyond it. Fall during the fight and the Engine re-forms when Rakkan runs back into the arena; the Switch stays thrown.
+
+**العربية — الخاتمة: مُحرِّكُ الغَسَق**
+
+لم يكُنْ مفتاحُ النيترو آخرَ الأقفال. فما إنْ يتبدّدُ الصقيعُ حتّى ينهضَ مُحرِّكُ الغَسَقِ من خلفِ الغروب، ويقفَ بين رَكّان وبوابةِ العبور. قواريرُه الثلاثُ الدائرة — الكهرمانيّةُ والزمرديّةُ والذهبيّة — ليستْ كنزًا، بل سجونٌ لفجورِ الشاطئ، تحرسُها قذائفُ العتمةِ البنفسجيّة.
+
+يردُّ رَكّانُ بزوبعته: **يدور (J / X)** أو **يرتطم (C / Shift)** بالمُحرِّكِ ليشقَّ قارورةً واحدةً في كلِّ ضربة، ويرتدَّ عن موجةِ الصدمة، ويصدَّ القذائفَ بدورانه. وكلَّما تحطَّمتْ قارورةٌ ازدادَ المُحرِّكُ جنونًا: تروسٌ أسرعُ، ومدارٌ أضيق، ورشقةٌ ثلاثيّةٌ في آخرِ الأمر. ومع تحطُّمِ القارورةِ الثالثةِ يتفتّتُ المُحرِّكُ في انفجارٍ من الضوءِ الذهبيِّ والفيروزيّ، فتشتعلُ **بوابةُ العبور**، وتنتظرُ لوحةُ الحصيلةِ خلفَها. وإنْ سقطَ رَكّانُ أثناءَ القتالِ عادَ المُحرِّكُ إلى هيئتِه حين يعودُ إلى الساحة، أمّا المفتاحُ فيبقى مُفعَّلًا.
 
 ### Crates
 

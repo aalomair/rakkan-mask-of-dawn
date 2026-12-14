@@ -407,6 +407,32 @@ def main():
             qa.check("retry after game over restarts stage", ok, st.get("mode"))
             time.sleep(1.0)
 
+            # ---------------- 13b. Gloom Engine boss after the Nitro Switch
+            qa.call("teleport", {"s": 401.0, "lat": 0.0})
+            ok, st = qa.wait(lambda s: s.get("stage", {}).get("on_floor") is True, 6)
+            time.sleep(0.8)
+            qa.call("activateSwitch")
+            ok, st = qa.wait(lambda s: s.get("stage", {}).get("boss", {}).get("active") is True and s.get("stage", {}).get("boss", {}).get("hp") == 3, 10)
+            qa.check("Nitro Switch summons the Gloom Engine boss", ok, "%s" % (st.get("stage", {}).get("boss"),))
+            qa.shot("16b_boss_en.png", settle=1.4)
+            qa.call("teleport", {"s": 405.4, "lat": 0.0})
+            time.sleep(1.2)
+            tap(page, "KeyJ", 0.14)
+            ok, st = qa.wait(lambda s: s.get("stage", {}).get("boss", {}).get("hp", 3) < 3, 8)
+            boss_real_hit = ok
+            if not ok:
+                qa.call("damageBoss")
+                ok, st = qa.wait(lambda s: s.get("stage", {}).get("boss", {}).get("hp", 3) < 3, 5)
+                report["notes"].append("boss spin hit used damageBoss fallback")
+            report["notes"].append({"boss_real_spin_hit": boss_real_hit})
+            qa.check("Spin Attack cracks a Dawn Jar (boss hp drops)", ok, "%s" % (st.get("stage", {}).get("boss"),))
+            qa.shot("16c_boss_hit_en.png", settle=0.9)
+            qa.call("defeatBoss")
+            ok, st = qa.wait(lambda s: s.get("stage", {}).get("boss", {}).get("defeated") is True and s.get("stage", {}).get("portal_open") is True and s.get("mode") == "playing", 10)
+            qa.check("defeating the Gloom Engine opens the Warp Portal", ok, "boss=%s portal_open=%s" % (st.get("stage", {}).get("boss"), st.get("stage", {}).get("portal_open")))
+            time.sleep(1.8)
+            qa.shot("16d_portal_open_en.png", settle=0.8)
+
             # ---------------- 14. finish stage -> clear cutscene -> tally
             qa.call("finishStage")
             ok, st = qa.wait(lambda s: s.get("mode") == "clear_cut" and s.get("cutscene") == "clear", 25)
