@@ -8,6 +8,8 @@ Built with headless Blender (procedural models, rigs, animation, Cycles-baked PB
 
 ## Play
 
+**Play online (GitHub Pages):** https://aalomair.github.io/rakkan-mask-of-dawn/ — the page redirects straight into the game build.
+
 The shipped build lives in [`build/`](build) and is a plain static web export — **no COOP/COEP headers, no server-side code, no plugins**. Open `build/index.html` from any static host, or serve the folder locally:
 
 ```bash
