@@ -46,6 +46,7 @@ var sky_mat: ProceduralSkyMaterial
 var sun_light: DirectionalLight3D
 var fill_light: DirectionalLight3D
 var ocean_mat: ShaderMaterial
+var foam_mat: ShaderMaterial
 
 var crates: Array[Crate] = []
 var enemies: Array[Enemy] = []
@@ -228,8 +229,8 @@ func _build_environment() -> void:
 	sun_light.rotation_degrees = Vector3(-50.0, -34.0, 0.0)
 	sun_light.shadow_enabled = bool(SaveData.shadows)
 	sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-	sun_light.directional_shadow_max_distance = 58.0
-	sun_light.directional_shadow_split_1 = 0.22
+	sun_light.directional_shadow_max_distance = 46.0
+	sun_light.directional_shadow_split_1 = 0.28
 	sun_light.shadow_bias = 0.045
 	sun_light.shadow_normal_bias = 1.4
 	sun_light.shadow_blur = 1.6
@@ -343,6 +344,7 @@ func _build_ground() -> void:
 					bank_ruins.append(xf)
 	_ground_multimesh("beach", bank_beach, false)
 	_ground_multimesh("ruins", bank_ruins, false)
+	_build_shore_foam()
 
 	# Raised side platforms (secret nook + ruin high routes)
 	_add_platform(56.0, 64.0, 5.95, 3.2, 0.65, "beach")
@@ -378,6 +380,27 @@ func _add_box_collider(size: Vector3, pos: Vector3, bas: Basis) -> void:
 	ground_body.add_child(cs)
 
 
+func _build_shore_foam() -> void:
+	# Animated foam strips floating on the water channel beside the corridor (one draw call).
+	var mat := ShaderMaterial.new()
+	mat.shader = load("res://shaders/shore_foam.gdshader")
+	foam_mat = mat
+	var quad := QuadMesh.new()
+	quad.size = Vector2(0.66, 4.06)
+	var xforms: Array = []
+	var tile_i := 0
+	while tile_i * 4 < int(Rail.STAGE_LENGTH):
+		var s0 := float(tile_i * 4)
+		tile_i += 1
+		if _skipped_ground(s0):
+			continue
+		var mid := s0 + 2.0
+		for side in [-1.0, 1.0]:
+			var bas := Rail.basis(mid) * Basis(Vector3.RIGHT, -PI * 0.5)
+			xforms.append(Transform3D(bas, Rail.to_world(mid, side * 6.08, -1.22)))
+	_scatter_multimesh(quad, mat, xforms, "ShoreFoam")
+
+
 func _ground_multimesh(style: String, xforms: Array, shadows: bool) -> void:
 	if xforms.is_empty():
 		return
@@ -389,7 +412,7 @@ func _ground_multimesh(style: String, xforms: Array, shadows: bool) -> void:
 		mm.set_instance_transform(i, xforms[i])
 	var mmi := MultiMeshInstance3D.new()
 	mmi.multimesh = mm
-	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if shadows else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mmi.name = "Tiles_%s_%s" % [style, "main" if shadows else "banks"]
 	world_root.add_child(mmi)
 
@@ -1289,6 +1312,8 @@ func _apply_env(delta: float, snap: bool) -> void:
 		ocean_mat.set_shader_parameter("shallow_color", _env_cur["ocean_shallow"])
 		ocean_mat.set_shader_parameter("foam_color", _env_cur["ocean_foam"])
 		ocean_mat.set_shader_parameter("horizon_color", _env_cur["fog"])
+	if foam_mat:
+		foam_mat.set_shader_parameter("foam_color", _env_cur["ocean_foam"])
 
 
 func _set_act(new_act: int) -> void:
@@ -2017,9 +2042,9 @@ func _build_sky_life() -> void:
 func _build_sunspire() -> void:
 	var root3 := Node3D.new()
 	root3.name = "Sunspire"
-	root3.position = Rail.to_world(492.0, 38.0, -5.0)
+	root3.position = Rail.to_world(486.0, 26.0, -4.0)
 	root3.rotation.y = Rail.yaw(440.0)
-	root3.scale = Vector3.ONE * 0.9
+	root3.scale = Vector3.ONE * 1.0
 	world_root.add_child(root3)
 	var dark := _flat_mat(Color("1b2040"))
 	var mid := _flat_mat(Color("2e2a58"))

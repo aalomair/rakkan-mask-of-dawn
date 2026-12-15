@@ -15,6 +15,9 @@ func _run() -> void:
 	for i in 20:
 		await process_frame
 	var st: Node = m.get("stage")
+	var foam: Node = st.find_child("ShoreFoam", true, false)
+	if foam != null:
+		print("FOAM_OK instances=", foam.multimesh.instance_count)
 	print("STAGE_OK mode=", m.get("mode"), " crates=", st.get("crates").size(), " enemies=", st.get("enemies").size(), " clouds=", st.get("_clouds").size(), " banners=", st.get("_banners").size(), " islands=", st.get("_islands").size(), " birds=", st.get("_birds").size())
 	st.call("debug_activate_switch")
 	for i in 8:

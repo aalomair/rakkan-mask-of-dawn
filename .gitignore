@@ -18,3 +18,5 @@ Thumbs.db
 
 # Import metadata accidentally emitted into the web export folder
 build/*.import
+
+dist-pages/

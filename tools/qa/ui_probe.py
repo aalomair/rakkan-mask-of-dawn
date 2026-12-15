@@ -4,11 +4,18 @@ import functools, http.server, os, socketserver, threading, time, json
 from playwright.sync_api import sync_playwright
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-BUILD = os.path.join(ROOT, "build")
+BUILD = os.path.abspath(os.environ.get("RAKKAN_DIST") or os.path.join(ROOT, "build"))
 OUT = os.path.join(ROOT, "qa_shots")
 
 
 class Quiet(http.server.SimpleHTTPRequestHandler):
+    extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map, ".br": "application/wasm"}
+
+    def end_headers(self):
+        if self.path.split("?", 1)[0].endswith(".br"):
+            self.send_header("Content-Encoding", "br")
+        super().end_headers()
+
     def log_message(self, *a):
         pass
 

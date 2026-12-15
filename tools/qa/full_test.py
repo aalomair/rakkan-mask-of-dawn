@@ -6,20 +6,30 @@ import http.server, socketserver, threading, functools, os, sys, time, json, tra
 from playwright.sync_api import sync_playwright
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-BUILD = os.path.join(ROOT, "build")
+BUILD = os.path.abspath(os.environ.get("RAKKAN_DIST") or os.path.join(ROOT, "build"))
 OUT = os.path.join(ROOT, "qa_shots")
 os.makedirs(OUT, exist_ok=True)
 
 
 class Quiet(http.server.SimpleHTTPRequestHandler):
+    # Serve .br files with Content-Encoding: br like Cloudflare Pages' _headers,
+    # so RAKKAN_DIST=dist-pages exercises the exact bytes deployed to Pages.
+    extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map, ".br": "application/wasm"}
+
+    def end_headers(self):
+        if self.path.split("?", 1)[0].endswith(".br"):
+            self.send_header("Content-Encoding", "br")
+        super().end_headers()
+
     def log_message(self, *a):
         pass
 
 
 def serve():
     handler = functools.partial(Quiet, directory=BUILD)
-    socketserver.TCPServer.allow_reuse_address = True
-    srv = socketserver.TCPServer(("127.0.0.1", 0), handler)
+    socketserver.ThreadingTCPServer.allow_reuse_address = True
+    srv = socketserver.ThreadingTCPServer(("127.0.0.1", 0), handler)
+    srv.daemon_threads = True
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv
 
@@ -248,11 +258,10 @@ def main():
             s1 = qa.state().get("stage", {})
             qa.check("D key strafes right (lateral)", abs(s1.get("lateral", 0) - s0.get("lateral", 0)) > 0.35, "lat %.2f -> %.2f" % (s0.get("lateral", 0), s1.get("lateral", 0)))
             page.keyboard.down("KeyW")
-            time.sleep(2.6)
+            ok_w, s2 = qa.wait(lambda s: s.get("stage", {}).get("s", 0) > s1.get("s", 0) + 0.8, 14)
             page.keyboard.up("KeyW")
-            time.sleep(1.2)
-            s2 = qa.state().get("stage", {})
-            qa.check("W key runs forward along corridor", s2.get("s", 0) > s1.get("s", 0) + 0.8, "s %.2f -> %.2f" % (s1.get("s", 0), s2.get("s", 0)))
+            time.sleep(0.3)
+            qa.check("W key runs forward along corridor", ok_w, "s %.2f -> %.2f" % (s1.get("s", 0), s2.get("stage", {}).get("s", 0)))
 
             # ---------------- 6. jump (real Space)
             ok, st = qa.wait(lambda s: s.get("stage", {}).get("on_floor") is True, 8)
@@ -383,9 +392,11 @@ def main():
             # ---------------- 12. extra life at 100 fruits
             b = qa.state().get("stage", {})
             lives0 = b.get("lives", 0)
-            qa.call("awardFruits", {"n": 100})
-            ok, st = qa.wait(lambda s: s.get("stage", {}).get("lives", 0) == lives0 + 1, 5)
-            qa.check("100 sunfruit grants +1 life", ok, "lives %d -> %d" % (lives0, st.get("stage", {}).get("lives", -1)))
+            fruits0 = int(b.get("fruits", 0))
+            need = 100 - (fruits0 % 100)
+            st = qa.call("awardFruits", {"n": need})
+            ok = st.get("stage", {}).get("lives", 0) == lives0 + 1
+            qa.check("next sunfruit threshold grants +1 life", ok, "fruits %d + %d -> %s, lives %d -> %d" % (fruits0, need, st.get("stage", {}).get("fruits", -1), lives0, st.get("stage", {}).get("lives", -1)))
 
             # ---------------- 13. game over overlay + Try Again
             qa.call("teleport", {"s": 24.0, "lat": 0.0})

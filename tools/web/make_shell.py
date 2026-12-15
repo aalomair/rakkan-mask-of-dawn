@@ -127,7 +127,7 @@ body {
 			</div>
 			<div id="status-notice"></div>
 		</div>
-		<div class="foot">An original 3D adventure &nbsp;•&nbsp; v2.0</div>
+		<div class="foot">An original 3D adventure &nbsp;•&nbsp; v2.1</div>
 	</div>
 
 	__ENGINE_JS__

@@ -803,7 +803,7 @@ func _build_title_extras() -> void:
 		[Vector3(-42.0, 13.5, -74.0), 1.2, 0], [Vector3(-66.0, 17.0, -96.0), 1.5, 1],
 		[Vector3(-30.0, 8.0, -62.0), 1.0, 1], [Vector3(58.0, 18.0, -110.0), 1.5, 0],
 	]
-	var tints := [Color(1.0, 0.94, 0.86), Color(1.0, 0.86, 0.78), Color(0.94, 0.9, 1.0), Color(1.0, 0.88, 0.72)]
+	var tints := [Color(1.0, 0.97, 0.92), Color(1.0, 0.92, 0.86), Color(0.98, 0.95, 1.0), Color(1.0, 0.94, 0.84)]
 	for i in cloud_pos.size():
 		var sp := Sprite3D.new()
 		sp.texture = tex_a if int(cloud_pos[i][2]) == 0 else tex_b
@@ -811,7 +811,7 @@ func _build_title_extras() -> void:
 		sp.shaded = false
 		sp.double_sided = true
 		sp.alpha_cut = SpriteBase3D.ALPHA_CUT_DISABLED
-		sp.pixel_size = 0.037
+		sp.pixel_size = 0.044
 		sp.position = cloud_pos[i][0]
 		sp.scale = Vector3.ONE * float(cloud_pos[i][1])
 		sp.modulate = tints[i % tints.size()]

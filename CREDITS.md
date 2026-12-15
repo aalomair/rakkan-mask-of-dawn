@@ -37,10 +37,11 @@ The full licence texts are bundled next to the fonts as `OFL-Cairo.txt`, `OFL-La
 - **Godot Engine 4.8** (MIT licence) — GL Compatibility renderer, single-threaded Web export template.
 - **Blender 5.0** (GPL v3) — headless procedural modelling, rigging, animation and Cycles PBR baking. Blender itself is a build tool, not shipped with the game; the `.glb` and `.png` outputs are original.
 - **FFmpeg 9** (LGPL/GPL build used as a tool) — audio transcoding.
-- **Python 3 / NumPy / SciPy / Pillow, Playwright + Chromium** — build and verification tooling only.
+- **Python 3 / NumPy / SciPy / Pillow, Python brotli, Playwright + Chromium** — build, packaging and verification tooling only.
+- **Hosting:** static web build published with **Cloudflare Pages** (project `rakkan`, `https://rakkan.alomair.online/`) using a Brotli-compressed wasm artifact (`tools/web/make_pages.py`); GitHub Pages serves as an uncompressed mirror.
 
 ## QA
-Browser verification was performed with Playwright driving headless Google Chrome (SwiftShader WebGL 2.0) against the static web export. Reports and screenshots live in `qa_report.json` and `qa_shots/` (not committed); curated captures are in `docs/screenshots/`.
+Browser verification was performed with Playwright driving headless Google Chrome (SwiftShader WebGL 2.0) against the Cloudflare Pages artifact (`RAKKAN_DIST=dist-pages`). Reports and screenshots live in `qa_report.json` and `qa_shots/` (not committed); curated captures are in `docs/screenshots/`. Live deployment checks compare local and served hashes and confirm `index.wasm.br` is delivered as `application/wasm`.
 
 ## A note on the genre
 RAKKAN & THE MASK OF DAWN is a loving original tribute to the 1990s mascot platformer era. It is not affiliated with, endorsed by, or derived from the assets or characters of any existing franchise.

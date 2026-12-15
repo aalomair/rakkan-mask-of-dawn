@@ -2,7 +2,7 @@ extends Node
 ## RAKKAN & THE MASK OF DAWN — application flow, UI menus, cutscenes, pause/game-over/tally, QA bridge.
 
 const TITLE_MUSIC := "title"
-const GAME_VERSION := "2.0.0"
+const GAME_VERSION := "2.1.0"
 const LOGO_EN := preload("res://assets/ui/logo_en.png")
 const LOGO_AR := preload("res://assets/ui/logo_ar.png")
 
@@ -280,6 +280,8 @@ func _show_title_ui() -> void:
 	logo_tex.custom_minimum_size = Vector2(0, 170 if not rtl else 176)
 	logo_tex.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	logo_tex.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	logo_tex.material = ShaderMaterial.new()
+	logo_tex.material.shader = preload("res://shaders/logo_sheen.gdshader")
 	v.add_child(logo_tex)
 	var log_tw := logo_tex.create_tween().set_loops()
 	log_tw.tween_property(logo_tex, "modulate", Color(1.07, 1.05, 1.0, 1.0), 2.4).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
